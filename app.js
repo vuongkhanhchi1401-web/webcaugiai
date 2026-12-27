@@ -608,17 +608,15 @@
         ctx.shadowBlur = Math.max(5, Math.min(16, cell * 0.55));
       }
       ctx.strokeStyle = aPal.beam;
-      ctx.globalAlpha = showAiPath ? 1 : algoKey === 'dfs' ? 0.92 : algoKey === 'manual' ? 0.36 : 0.72;
-      ctx.lineWidth = Math.max(2.0, cell * (showAiPath ? 0.30 : algoKey === 'manual' ? 0.16 : 0.24));
+      ctx.globalAlpha = showAiPath ? 1 : algoKey === 'dfs' ? 0.92 : 0.72;
+      ctx.lineWidth = Math.max(2.4, cell * (showAiPath ? 0.30 : 0.24));
       ctx.stroke();
 
       ctx.shadowBlur = 0;
-      if (algoKey !== 'manual') {
-        trace();
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.84)';
-        ctx.lineWidth = Math.max(1.0, cell * (showAiPath ? 0.11 : 0.08));
-        ctx.stroke();
-      }
+      trace();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.84)';
+      ctx.lineWidth = Math.max(1.0, cell * (showAiPath ? 0.11 : 0.08));
+      ctx.stroke();
 
       // Animated luminous energy comets traveling from S -> E along solved path
       if (showAiPath && o.animTime != null && ribbonPoints.length >= 3 && !prefersReducedMotion()) {
@@ -761,57 +759,11 @@
       ctx.restore();
     }
 
-    // 8. Animated Explorer Character Sprite OR Segmented Arcade Snake!
+    // 8. Animated Explorer Character Sprite!
     if (o.heroPos && !o.hideHero) {
-      if (algoKey === 'manual' && o.snakeBody) {
-        const body = o.snakeBody;
-        const hx = ox + (o.heroPos.col + 0.5) * cell;
-        const hy = oy + (o.heroPos.row + 0.5) * cell;
-        const spine = [{ x: hx, y: hy }];
-        for (let i = 1; i < body.length; i++) {
-          spine.push({
-            x: ox + (body[i].col + 0.5) * cell,
-            y: oy + (body[i].row + 0.5) * cell
-          });
-        }
-
-        ctx.save();
-        // Smooth tapered glowing snake spine & segments
-        if (spine.length >= 2) {
-          ctx.lineCap = 'round';
-          ctx.lineJoin = 'round';
-          for (let i = spine.length - 1; i >= 1; i--) {
-            const t = i / Math.max(1, spine.length - 1); // 1 near tail -> 0 near head
-            const segW = Math.max(2.8, cell * (0.58 - t * 0.28));
-            ctx.beginPath();
-            ctx.moveTo(spine[i].x, spine[i].y);
-            ctx.lineTo(spine[i - 1].x, spine[i - 1].y);
-            if (pal.dark) {
-              ctx.shadowColor = 'rgba(52, 211, 153, 0.55)';
-              ctx.shadowBlur = Math.max(4, cell * 0.35);
-            }
-            ctx.strokeStyle = t > 0.55 ? '#10b981' : '#34d399';
-            ctx.lineWidth = segW;
-            ctx.stroke();
-
-            // Luminous golden dorsal scale dots
-            if (cell >= 10) {
-              ctx.shadowBlur = 0;
-              ctx.fillStyle = 'rgba(254, 240, 138, 0.72)';
-              ctx.beginPath();
-              ctx.arc(
-                (spine[i].x + spine[i - 1].x) * 0.5,
-                (spine[i].y + spine[i - 1].y) * 0.5,
-                Math.max(1.2, segW * 0.16),
-                0,
-                Math.PI * 2
-              );
-              ctx.fill();
-            }
-          }
-        }
-
-        // Snake head direction vector
+      const hx = ox + (o.heroPos.col + 0.5) * cell;
+      const hy = oy + (o.heroPos.row + 0.5) * cell;
+      if (algoKey === 'manual') {
         const f = o.heroFacing || 'R';
         const vx = f === 'R' ? 1 : f === 'L' ? -1 : 0;
         const vy = f === 'D' ? 1 : f === 'U' ? -1 : 0;
@@ -819,40 +771,17 @@
         const py = vx;
         const hr = Math.max(3.6, cell * 0.40);
 
-        // Flickering cute red forked tongue while actively slithering
-        if (o.snakeRunning && !o.heroDeadEnd && cell >= 11 && Math.sin(tAnim * 16) > -0.2) {
-          const tLen = hr * (0.68 + 0.18 * Math.sin(tAnim * 24));
-          const tx0 = hx + vx * hr * 0.85;
-          const ty0 = hy + vy * hr * 0.85;
-          const tx1 = tx0 + vx * tLen;
-          const ty1 = ty0 + vy * tLen;
-          const fork = Math.max(2, hr * 0.32);
-          ctx.shadowBlur = 0;
-          ctx.strokeStyle = '#fb7185';
-          ctx.lineWidth = Math.max(1.3, cell * 0.06);
-          ctx.lineCap = 'round';
-          ctx.beginPath();
-          ctx.moveTo(tx0, ty0);
-          ctx.lineTo(tx1, ty1);
-          ctx.moveTo(tx1, ty1);
-          ctx.lineTo(tx1 + (vx * 0.45 + px * 0.65) * fork, ty1 + (vy * 0.45 + py * 0.65) * fork);
-          ctx.moveTo(tx1, ty1);
-          ctx.lineTo(tx1 + (vx * 0.45 - px * 0.65) * fork, ty1 + (vy * 0.45 - py * 0.65) * fork);
-          ctx.stroke();
-        }
-
-        // Subtle armed-turn chevron indicator when next turn is buffered
+        ctx.save();
+        // Subtle armed-turn dot when next turn is buffered
         if (o.queuedDir && o.queuedDir !== f && cell >= 12) {
           const qvx = o.queuedDir === 'R' ? 1 : o.queuedDir === 'L' ? -1 : 0;
           const qvy = o.queuedDir === 'D' ? 1 : o.queuedDir === 'U' ? -1 : 0;
-          ctx.shadowBlur = 0;
           ctx.fillStyle = '#fbbf24';
           ctx.beginPath();
           ctx.arc(hx + qvx * hr * 1.42, hy + qvy * hr * 1.42, Math.max(2.2, cell * 0.11), 0, Math.PI * 2);
           ctx.fill();
         }
 
-        // Glowing rounded snake head
         if (pal.dark) {
           ctx.shadowColor = o.heroDeadEnd ? 'rgba(251, 113, 133, 0.85)' : 'rgba(251, 191, 36, 0.78)';
           ctx.shadowBlur = Math.max(6, cell * 0.48);
@@ -867,7 +796,6 @@
         ctx.lineWidth = Math.max(1.2, cell * 0.06);
         ctx.stroke();
 
-        // Expressive directional snake eyes
         if (cell >= 10) {
           const eyeOffF = hr * 0.32;
           const eyeOffS = hr * 0.38;
@@ -888,8 +816,6 @@
         }
         ctx.restore();
       } else {
-        const hx = ox + (o.heroPos.col + 0.5) * cell;
-        const hy = oy + (o.heroPos.row + 0.5) * cell;
         drawExplorerSprite(ctx, hx, hy, cell, aPal.hero, o.heroFacing || 'R', Boolean(o.heroDeadEnd), pal.dark, tAnim);
       }
     }
@@ -993,7 +919,6 @@
     playerPos: { row: 0, col: 0 },
     playerFacing: 'R',
     manualTrail: [],
-    manualSnakeBody: [],
     manualRunning: false,
     manualHitWall: false,
     manualDirQueue: [],
@@ -1232,7 +1157,6 @@
     arena.targetHero = { row: startPt.row, col: startPt.col };
     arena.playerFacing = pickOpenHeading(rec.maze, startPt);
     arena.manualTrail = [[startPt.row, startPt.col]];
-    arena.manualSnakeBody = [{ row: startPt.row, col: startPt.col }];
     arena.manualDirQueue = [];
     arena.manualHitWall = false;
     arena.manualSteps = 0;
@@ -1464,8 +1388,6 @@
       drawGameBoard(gameCanvas, m, {
         algo: 'manual',
         manualTrail: arena.manualTrail,
-        snakeBody: arena.manualSnakeBody,
-        snakeRunning: arena.manualRunning,
         queuedDir: arena.manualDirQueue.length > 0 ? arena.manualDirQueue[0] : null,
         hintPath: arena.showManualHint && rec.astar.found ? rec.astar.path : null,
         heroPos: arena.visualHero,
@@ -1631,8 +1553,7 @@
         boardMicroLegend.innerHTML =
           '<span><i class="lg-dot lg-s"></i>Cổng S</span>' +
           '<span><i class="lg-dot lg-e"></i>Đích E</span>' +
-          '<span><i class="lg-dot lg-r" style="background:#34d399"></i>Thân rắn tự chạy</span>' +
-          '<span><i class="lg-dot lg-r" style="background:#fbbf24"></i>Vết đã đi</span>';
+          '<span><i class="lg-dot lg-r" style="background:#fbbf24"></i>Đường bạn đi</span>';
       }
 
       const nextTurnLabel = arena.manualDirQueue.length > 0 ? ` · Rẽ sẵn: ${DIR_VI[arena.manualDirQueue[0]]}` : '';
@@ -1969,9 +1890,7 @@
     arena.rafId = requestAnimationFrame(tick);
   }
 
-  // Manual Snake Auto-Run Gameplay Engine
-  const MAX_SNAKE_SEGMENTS = 7;
-
+  // Manual Auto-Run Gameplay Engine
   function stepSnakeOneCell(forcedDir) {
     const rec = SOLVED_MAP.get(arena.caseId);
     if (!rec || !rec.maze || arena.mode !== 'manual' || arena.manualWon) return false;
@@ -2021,10 +1940,6 @@
     arena.manualHitWall = false;
     arena.playerPos = { row: nr, col: nc };
     arena.manualTrail.push([nr, nc]);
-    arena.manualSnakeBody.unshift({ row: nr, col: nc });
-    if (arena.manualSnakeBody.length > MAX_SNAKE_SEGMENTS) {
-      arena.manualSnakeBody.pop();
-    }
     arena.manualSteps++;
     playSfx('step');
 
