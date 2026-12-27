@@ -1,0 +1,566 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MAZE QUEST · Snake Mode — Demo &amp; Thuyết trình Thuật toán Giải Mê Cung</title>
+  <meta name="description" content="Web demo tương tác Bài tập lớn CTDL & GT: tự chơi và xem BFS, DFS, A* giải trọn bộ 20 bản đồ trong thư mục data/standard và data/custom kèm Benchmark hiệu năng.">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b1121'/%3E%3Cpath d='M8 8h8v8h8v8' fill='none' stroke='%2334d399' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='8' cy='8' r='3' fill='%2314b8a6'/%3E%3Ccircle cx='24' cy='24' r='3' fill='%23fbbf24'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="font.css">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <canvas id="ambientBgCanvas" class="ambient-bg-canvas" aria-hidden="true"></canvas>
+  <a class="skip-link" href="#gameMain">Vào thẳng màn chơi</a>
+
+  <!-- ====================================================================== -->
+  <!-- TOP GAME NAVIGATION BAR (Clean, Spacious, Single-Row)                  -->
+  <!-- ====================================================================== -->
+  <header class="game-header">
+    <div class="brand-cluster">
+      <div class="brand-emblem" aria-hidden="true">
+        <svg viewBox="0 0 28 28" width="24" height="24" fill="none">
+          <rect x="2" y="2" width="24" height="24" rx="6" stroke="currentColor" stroke-width="2"/>
+          <path d="M8 8h6v6h6v6" stroke="#34d399" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+          <circle cx="8" cy="8" r="2.5" fill="#14b8a6"/>
+          <circle cx="20" cy="20" r="2.5" fill="#fbbf24"/>
+        </svg>
+      </div>
+      <div>
+        <div class="brand-title">MAZE QUEST <span class="brand-sub">data/</span></div>
+        <div class="brand-tagline">BTL CTDL &amp; GT · C++17 Interactive Demo</div>
+      </div>
+    </div>
+
+    <nav class="mode-tabs" role="tablist" aria-label="Các chế độ thuyết trình và trò chơi" id="mainModeTabs">
+      <button type="button" role="tab" id="tab-play" class="mode-tab" data-screen="play" aria-selected="true">
+        Màn chơi &amp; AI Giải
+      </button>
+      <button type="button" role="tab" id="tab-learn" class="mode-tab" data-screen="learn" aria-selected="false">
+        Cơ chế &amp; Kiểm lỗi
+      </button>
+      <button type="button" role="tab" id="tab-dfs" class="mode-tab" data-screen="dfs" aria-selected="false">
+        Đua 4 hướng DFS
+      </button>
+      <button type="button" role="tab" id="tab-bench" class="mode-tab" data-screen="benchmark" aria-selected="false">
+        Benchmark &amp; Số liệu
+      </button>
+    </nav>
+
+    <div class="header-tools">
+      <button type="button" class="icon-pill" id="soundToggleBtn" aria-pressed="false" title="Bật/tắt âm thanh trò chơi">
+        Âm thanh: Tắt
+      </button>
+      <button type="button" class="icon-pill" id="themeToggleBtn" aria-pressed="false" title="Chuyển chế độ Tối / Sáng">
+        Nền Sáng
+      </button>
+    </div>
+  </header>
+
+  <main id="gameMain" class="game-shell">
+
+    <!-- ==================================================================== -->
+    <!-- SCREEN 1: PLAY & AI SOLVER ARENA (DEFAULT — UNCLUTTERED GAME VIEW)   -->
+    <!-- ==================================================================== -->
+    <section class="game-screen" id="screen-play" role="tabpanel" aria-labelledby="tab-play">
+      <div class="arena-grid" id="arenaGrid">
+
+        <!-- LEFT: CLEAN WORLD & LEVEL SELECT (100% from data/) -->
+        <aside class="panel level-sidebar" aria-label="Chọn màn chơi trong thư mục data">
+          <div class="panel-title-row">
+            <h2>Kho bản đồ <code>data/</code></h2>
+            <span class="pill-count tabular-num">20 tệp</span>
+          </div>
+
+          <div class="world-pills" role="group" aria-label="Chọn nhóm bản đồ trong thư mục data" id="worldTabs">
+            <button type="button" class="world-pill" data-world="basic" aria-pressed="false"><span>Khởi động</span><small>★</small></button>
+            <button type="button" class="world-pill is-active" data-world="easy" aria-pressed="true"><span>Dễ 10×10</span><small>★★</small></button>
+            <button type="button" class="world-pill" data-world="medium" aria-pressed="false"><span>Vừa 30×30</span><small>★★★</small></button>
+            <button type="button" class="world-pill" data-world="hard" aria-pressed="false"><span>Khó 50×50</span><small>★★★★</small></button>
+            <button type="button" class="world-pill" data-world="custom" aria-pressed="false"><span>data/custom (6 màn)</span><small>✦</small></button>
+          </div>
+
+          <div class="level-list" id="levelList"></div>
+
+          <div class="level-brief" id="levelBrief"></div>
+        </aside>
+
+        <!-- CENTER: HUGE ILLUSTRATED GAME STAGE + RPG DIALOGUE BOX -->
+        <div class="stage-column">
+          <div class="stage-frame">
+            <div class="stage-top-hud">
+              <div class="stage-level-badge">
+                <strong id="stageLevelName">maze10_0</strong>
+                <span id="stageLevelMeta" class="tabular-num">10×10 · Mục tiêu 18 bước</span>
+                <label class="race-level-picker" id="raceLevelPickerWrap" hidden>
+                  <span class="sr-only">Đổi màn chơi khi đua 3 AI</span>
+                  <select id="raceLevelSelect" class="game-select race-level-select" aria-label="Đổi màn chơi khi đang đua 3 thuật toán"></select>
+                </label>
+              </div>
+
+              <div class="stage-mode-pills" role="group" aria-label="Chọn nhân vật hoặc chế độ giải" id="heroPicker">
+                <button type="button" class="hero-chip is-active" data-play-mode="astar" aria-pressed="true">
+                  <span class="dot dot-astar"></span>A* Thông minh
+                </button>
+                <button type="button" class="hero-chip" data-play-mode="bfs" aria-pressed="false">
+                  <span class="dot dot-bfs"></span>BFS Loang sóng
+                </button>
+                <button type="button" class="hero-chip" data-play-mode="dfs" aria-pressed="false">
+                  <span class="dot dot-dfs"></span>DFS Đào sâu
+                </button>
+                <button type="button" class="hero-chip" data-play-mode="race" aria-pressed="false">
+                  Đua cả 3 AI
+                </button>
+                <button type="button" class="hero-chip hero-chip-manual" data-play-mode="manual" aria-pressed="false">
+                  Tự chơi (Rắn)
+                </button>
+              </div>
+            </div>
+
+            <!-- Invalid Level Overlay (shown for any invalid maze in data/) -->
+            <div class="invalid-stage" id="stageInvalidBox" hidden>
+              <div class="invalid-badge" id="stageInvalidBadge">Cảnh báo dữ liệu bản đồ · Mã thoát 2</div>
+              <h3 id="stageInvalidTitle">Bản đồ không hợp lệ!</h3>
+              <pre class="stage-code" id="stageInvalidRaw"></pre>
+              <p id="stageInvalidMsg" class="invalid-reason"></p>
+              <div class="invalid-actions">
+                <button type="button" class="game-btn game-btn-primary" id="jumpFixInvalidBtn">
+                  Sang phòng Kiểm lỗi để sửa màn này →
+                </button>
+              </div>
+            </div>
+
+            <!-- Single-Board Big Game Canvas -->
+            <div class="canvas-arena" id="singleBoardWrap">
+              <canvas id="gameCanvas" width="680" height="680" aria-label="Bản đồ mê cung trò chơi"></canvas>
+
+              <div class="board-micro-legend" id="boardMicroLegend" aria-hidden="true">
+                <span><i class="lg-dot lg-s"></i>Cổng S</span>
+                <span><i class="lg-dot lg-e"></i>Đích E</span>
+                <span><i class="lg-dot lg-p"></i>Ô mở trong biên</span>
+                <span><i class="lg-dot lg-r"></i>Nhánh / đường đi</span>
+              </div>
+
+              <!-- Floating Victory / Blocked Toast (non-intrusive bottom-right inside board) -->
+              <div class="victory-toast" id="victoryToast" hidden>
+                <strong id="victoryTitle">Hoàn thành màn chơi!</strong>
+                <span id="victorySub" class="tabular-num"></span>
+              </div>
+            </div>
+
+            <!-- 3-Way Synchronized HUGE Race Boards -->
+            <div class="race-arena" id="raceBoardWrap" hidden>
+              <article class="race-slot slot-bfs">
+                <div class="race-slot-head">
+                  <div class="race-slot-title">
+                    <i class="dot dot-bfs"></i>
+                    <div>
+                      <strong>BFS · Sóng tròn FIFO</strong>
+                      <small>Loang đều từng vòng khoảng cách d</small>
+                    </div>
+                  </div>
+                  <span class="race-rank-pill tabular-num" id="raceBfsRank">Đang chờ</span>
+                </div>
+                <div class="race-mini-progress"><div class="race-mini-fill fill-bfs" id="raceBfsProg" style="width:0%"></div></div>
+                <canvas id="raceBfsCanvas" width="460" height="460" aria-label="Bản đồ BFS trong chế độ đua"></canvas>
+                <div class="race-slot-metrics tabular-num" id="raceBfsMetrics"></div>
+                <p class="race-slot-note" id="raceBfsNote"></p>
+              </article>
+
+              <article class="race-slot slot-dfs">
+                <div class="race-slot-head">
+                  <div class="race-slot-title">
+                    <i class="dot dot-dfs"></i>
+                    <div>
+                      <strong id="raceDfsLabel">DFS (U-R-D-L) · Rắn đào sâu</strong>
+                      <small>Đào sâu 1 nhánh, ngõ cụt đỏ ✕ quay lui</small>
+                    </div>
+                  </div>
+                  <span class="race-rank-pill tabular-num" id="raceDfsRank">Đang chờ</span>
+                </div>
+                <div class="race-mini-progress"><div class="race-mini-fill fill-dfs" id="raceDfsProg" style="width:0%"></div></div>
+                <canvas id="raceDfsCanvas" width="460" height="460" aria-label="Bản đồ DFS trong chế độ đua"></canvas>
+                <div class="race-slot-metrics tabular-num" id="raceDfsMetrics"></div>
+                <p class="race-slot-note" id="raceDfsNote"></p>
+              </article>
+
+              <article class="race-slot slot-astar">
+                <div class="race-slot-head">
+                  <div class="race-slot-title">
+                    <i class="dot dot-astar"></i>
+                    <div>
+                      <strong>A* · Tia Manhattan (Min-Heap)</strong>
+                      <small>Luôn chọn f = g + h nhỏ nhất tới E</small>
+                    </div>
+                  </div>
+                  <span class="race-rank-pill tabular-num" id="raceAstarRank">Đang chờ</span>
+                </div>
+                <div class="race-mini-progress"><div class="race-mini-fill fill-astar" id="raceAstarProg" style="width:0%"></div></div>
+                <canvas id="raceAstarCanvas" width="460" height="460" aria-label="Bản đồ A* trong chế độ đua"></canvas>
+                <div class="race-slot-metrics tabular-num" id="raceAstarMetrics"></div>
+                <p class="race-slot-note" id="raceAstarNote"></p>
+              </article>
+            </div>
+
+            <!-- RPG-STYLE CLEAR STEP NARRATION DIALOGUE BOX -->
+            <div class="dialogue-box" id="dialogueBox" aria-live="polite">
+              <div class="dialogue-avatar" id="dialogueAvatar" aria-hidden="true">A*</div>
+              <div class="dialogue-content">
+                <div class="dialogue-sig" id="dialogueSignature">A* (Min-Heap) · Chọn ô có f = g + h nhỏ nhất kéo thẳng về đích E</div>
+                <div class="dialogue-head">
+                  <strong id="dialogueTitle">Sẵn sàng khám phá mê cung!</strong>
+                  <span class="dialogue-pill tabular-num" id="dialogueBadge">Bước 0 / 27</span>
+                </div>
+                <p id="dialogueText" class="dialogue-text">
+                  Bấm <strong>Bắt đầu giải</strong> hoặc <strong>Tiến +1</strong> để xem nhân vật tìm đường từ cổng xanh <strong>S</strong> đến tinh thể vàng <strong>E</strong>.
+                </p>
+                <div class="race-dialogue-grid" id="raceDialogueGrid" hidden></div>
+                <div class="compass-row" id="compassRow"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- RIGHT: CLEAN, SPACIOUS GAME CONTROLS & LIVE STATS -->
+        <aside class="panel control-sidebar" aria-label="Bảng điều khiển và chỉ số màn chơi">
+          <div class="big-play-cluster" id="aiControlsWrap">
+            <button type="button" class="game-btn game-btn-primary game-btn-lg" id="playPauseBtn">
+              ▶ Bắt đầu giải
+            </button>
+            <div class="step-btn-row">
+              <button type="button" class="game-btn game-btn-soft" id="stepBackBtn">← Lùi 1</button>
+              <button type="button" class="game-btn game-btn-soft" id="stepFwdBtn">Tiến +1 →</button>
+            </div>
+            <div class="step-btn-row">
+              <button type="button" class="game-btn game-btn-ghost" id="resetBtn">↺ Chơi lại</button>
+              <button type="button" class="game-btn game-btn-ghost" id="finishBtn">⏭ Đáp án</button>
+            </div>
+
+            <div class="slider-group">
+              <div class="slider-head">
+                <label for="timelineRange">Tiến trình tìm đường</label>
+                <span id="timelineCounter" class="tabular-num">0 / 0</span>
+              </div>
+              <input type="range" id="timelineRange" min="0" max="100" value="0" step="1">
+            </div>
+
+            <div class="speed-group">
+              <span class="group-label">Tốc độ diễn giải</span>
+              <div class="speed-pills" role="group" aria-label="Chọn tốc độ giải" id="speedPills">
+                <button type="button" class="speed-pill" data-speed="0.5" aria-pressed="false">Rất chậm (2s)</button>
+                <button type="button" class="speed-pill is-active" data-speed="1.2" aria-pressed="true">Chậm (1.2 ô/s)</button>
+                <button type="button" class="speed-pill" data-speed="4" aria-pressed="false">Vừa (4 ô/s)</button>
+                <button type="button" class="speed-pill" data-speed="14" aria-pressed="false">Nhanh (14 ô/s)</button>
+              </div>
+            </div>
+
+            <div class="dfs-order-inline" id="dfsOrderControl" hidden>
+              <label for="dfsOrderSelect" class="group-label">Thứ tự 4 hướng của DFS</label>
+              <select id="dfsOrderSelect" class="game-select">
+                <option value="U-R-D-L">U-R-D-L (Mặc định)</option>
+                <option value="R-D-L-U">R-D-L-U (Thuận hướng E)</option>
+                <option value="D-L-U-R">D-L-U-R</option>
+                <option value="L-U-R-D">L-U-R-D (Ngược hướng E)</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Manual Snake Auto-Run Controls (shown only in Tự chơi Rắn WASD mode) -->
+          <div class="manual-controls" id="manualControlsWrap" hidden>
+            <p class="manual-tip">Bấm <strong>W A S D</strong> / <strong>mũi tên</strong> hoặc D-Pad để rẽ — rắn <strong>tự chạy liên tục</strong> tới đích <strong>E</strong>!</p>
+            <button type="button" class="game-btn game-btn-primary game-btn-lg" id="manualPlayPauseBtn">
+              ▶ Chạy rắn (Space)
+            </button>
+            <div class="dpad" aria-label="Phím đổi hướng chạy cho rắn">
+              <button type="button" class="dpad-btn dpad-up" data-move="U" aria-label="Rẽ lên">↑</button>
+              <button type="button" class="dpad-btn dpad-left" data-move="L" aria-label="Rẽ trái">←</button>
+              <button type="button" class="dpad-btn dpad-down" data-move="D" aria-label="Rẽ xuống">↓</button>
+              <button type="button" class="dpad-btn dpad-right" data-move="R" aria-label="Rẽ phải">→</button>
+            </div>
+            <div class="speed-group">
+              <span class="group-label">Tốc độ rắn chạy</span>
+              <div class="speed-pills snake-speed-pills" role="group" aria-label="Chọn tốc độ rắn" id="snakeSpeedPills">
+                <button type="button" class="speed-pill" data-snake-speed="2.5" aria-pressed="false">Chậm</button>
+                <button type="button" class="speed-pill is-active" data-snake-speed="4.5" aria-pressed="true">Vừa</button>
+                <button type="button" class="speed-pill" data-snake-speed="7.5" aria-pressed="false">Nhanh</button>
+              </div>
+            </div>
+            <div class="step-btn-row">
+              <button type="button" class="game-btn game-btn-ghost" id="manualResetBtn">↺ Đi lại từ S</button>
+              <button type="button" class="game-btn game-btn-soft" id="manualShowHintBtn">So với A* tối ưu</button>
+            </div>
+          </div>
+
+          <!-- 3 Big Clean Scoreboard Tiles -->
+          <div class="hud-stats tabular-num" id="hudStats"></div>
+
+          <!-- Clean Collapsible Memory Bag (Queue / Stack / Heap + Path) -->
+          <details class="bag-drawer" id="memoryDrawer">
+            <summary id="memoryDrawerTitle">Xem hàng đợi biên &amp; chuỗi hướng đi</summary>
+            <div class="bag-body">
+              <div class="bag-list tabular-num" id="frontierBagList"></div>
+              <div class="bag-validation" id="pathVerifyLine"></div>
+              <div class="bag-dirs" id="pathDirsBox"></div>
+            </div>
+          </details>
+        </aside>
+
+      </div>
+    </section>
+
+    <!-- ==================================================================== -->
+    <!-- SCREEN 2: INTERACTIVE MECHANICS & EDGE CASE LAB (ONE TOPIC AT A TIME)-->
+    <!-- ==================================================================== -->
+    <section class="game-screen" id="screen-learn" role="tabpanel" aria-labelledby="tab-learn" hidden>
+      <div class="screen-head-bar">
+        <div>
+          <h1>Hiểu rõ 3 thuật toán &amp; cách kiểm định bản đồ</h1>
+          <p>Chọn từng thẻ bên dưới để trình bày gọn gàng từng nội dung — không bị rối mắt bởi quá nhiều chữ cùng lúc.</p>
+        </div>
+        <div class="subtab-bar" role="tablist" aria-label="Chọn bài học trực quan" id="learnSubTabs">
+          <button type="button" role="tab" class="subtab is-active" data-learn-tab="compare" aria-selected="true">So sánh 3 chiến lược</button>
+          <button type="button" role="tab" class="subtab" data-learn-tab="astar" aria-selected="false">Giải phẫu A* (g + h = f)</button>
+          <button type="button" role="tab" class="subtab" data-learn-tab="edge" aria-selected="false">Kiểm lỗi &amp; Trường hợp biên</button>
+        </div>
+      </div>
+
+      <!-- Subtab A: Clean 3-Strategy Comparison -->
+      <div class="learn-pane" id="learn-compare">
+        <div class="compare-showcase">
+          <div class="panel compare-visual">
+            <div class="panel-title-row">
+              <h2>Cùng bản đồ <code>maze10_0</code> (10×10 · chuẩn 18 bước)</h2>
+              <div class="seg-mini" role="group" aria-label="Chọn thuật toán so sánh trên maze10_0">
+                <button type="button" class="hero-chip is-active" data-learn-algo="bfs" aria-pressed="true"><span class="dot dot-bfs"></span>BFS · 76 ô</button>
+                <button type="button" class="hero-chip" data-learn-algo="dfs" aria-pressed="false"><span class="dot dot-dfs"></span>DFS · 32 bước</button>
+                <button type="button" class="hero-chip" data-learn-algo="astar" aria-pressed="false"><span class="dot dot-astar"></span>A* · 27 ô</button>
+              </div>
+            </div>
+            <canvas id="learnCompareCanvas" width="500" height="500" aria-label="Minh họa so sánh thuật toán trên maze10_0"></canvas>
+            <p class="big-caption" id="learnCompareCaption"></p>
+          </div>
+
+          <div class="strategy-cards-col">
+            <article class="panel card-algo card-bfs">
+              <h3><span class="dot dot-bfs"></span>BFS — Tìm theo chiều rộng</h3>
+              <p>Dùng <strong>Hàng đợi FIFO (<code>std::queue</code>)</strong>, loang đều từng vòng cách <code>S</code> đúng 1, 2, 3… bước.</p>
+              <div class="fact-line"><strong>Ưu điểm:</strong> Luôn tìm đường ngắn nhất · <code>O(R·C)</code></div>
+              <div class="fact-line"><strong>Hạn chế:</strong> Loang mù mọi hướng (trên 50×50 mở tới ~98% ô trống)</div>
+            </article>
+
+            <article class="panel card-algo card-dfs">
+              <h3><span class="dot dot-dfs"></span>DFS — Tìm theo chiều sâu</h3>
+              <p>Dùng <strong>Ngăn xếp LIFO (<code>std::stack</code>)</strong> khử đệ quy, lao sâu hết 1 nhánh, gặp ngõ cụt mới quay lui.</p>
+              <div class="fact-line"><strong>Ưu điểm:</strong> Cài đặt gọn · không tràn ngăn xếp trên lưới lớn</div>
+              <div class="fact-line"><strong>Hạn chế:</strong> Không đảm bảo ngắn nhất — rất nhạy với thứ tự 4 hướng</div>
+            </article>
+
+            <article class="panel card-algo card-astar">
+              <h3><span class="dot dot-astar"></span>A* — Dẫn đường Manhattan</h3>
+              <p>Dùng <strong>Min-Heap (<code>priority_queue</code>)</strong> luôn mở ô có tổng <code>f = g + h</code> nhỏ nhất về phía <code>E</code>.</p>
+              <div class="fact-line"><strong>Ưu điểm:</strong> Luôn ngắn nhất (13/13 khớp) · giảm <strong>52.6%–88.5%</strong> ô xét</div>
+              <div class="fact-line"><strong>Lưu ý:</strong> Khi tường lõm đánh lừa heuristic (<code>maze50_2</code>), thao tác heap tốn thêm thời gian</div>
+            </article>
+          </div>
+        </div>
+      </div>
+
+      <!-- Subtab B: Interactive A* g + h = f Anatomy -->
+      <div class="learn-pane" id="learn-astar" hidden>
+        <div class="anatomy-showcase">
+          <div class="panel anatomy-board-card">
+            <div class="panel-title-row">
+              <h2>Nhấp vào một ô bất kỳ để bắn tia Manhattan tới E</h2>
+              <div class="seg-mini" role="group" aria-label="Chọn bản đồ giải phẫu A*">
+                <button type="button" class="hero-chip is-active" data-anatomy-case="sample" aria-pressed="true">sample (3×4)</button>
+                <button type="button" class="hero-chip" data-anatomy-case="maze10_0" aria-pressed="false">maze10_0 (10×10)</button>
+                <button type="button" class="hero-chip" data-anatomy-case="maze10_2" aria-pressed="false">maze10_2 (đi vòng)</button>
+              </div>
+            </div>
+            <canvas id="anatomyCanvas" width="580" height="450" aria-label="Bản đồ chỉ số g, h, f của A*"></canvas>
+          </div>
+
+          <div class="anatomy-info-col">
+            <div class="panel formula-card">
+              <div class="formula-title">Công thức ước lượng Manhattan (lưới 4 hướng)</div>
+              <div class="formula-big">h(r, c) = |r − r<sub>E</sub>| + |c − c<sub>E</sub>|</div>
+              <div class="formula-big formula-accent">f(n) = g(n) + h(n)</div>
+              <p>Vì không đi chéo, <code>h(n)</code> không bao giờ vượt quá số bước thật tới <code>E</code> ⇒ A* đảm bảo tìm đúng đường ngắn nhất.</p>
+            </div>
+
+            <div class="panel selected-tile-card" id="anatomySelectedInfo"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Subtab C: Interactive Edge Cases & Map Repair -->
+      <div class="learn-pane" id="learn-edge" hidden>
+        <div class="edge-showcase">
+          <div class="panel edge-left">
+            <h2>Thử các tệp lỗi thật trong kho dữ liệu</h2>
+            <p>Phân biệt rõ <strong>sai định dạng (Mã thoát 2)</strong> với <strong>bị tường chặn (Mã thoát 3 · steps = -1)</strong>.</p>
+            <div class="edge-pills" id="edgeSampleList" role="group" aria-label="Chọn mẫu biên và dữ liệu lỗi"></div>
+            <div class="exit-legend">
+              <div><code>0</code> Hợp lệ · Có lối ra</div>
+              <div><code>2</code> Sai định dạng tệp</div>
+              <div><code>3</code> Hợp lệ · Bị chặn (-1)</div>
+              <div><code>1</code> Sai tham số CLI</div>
+            </div>
+          </div>
+
+          <div class="panel edge-right">
+            <div class="panel-title-row">
+              <strong id="edgeCurrentFile" class="mono-label">data/standard/invalid.txt</strong>
+              <div class="edge-btns">
+                <button type="button" class="game-btn game-btn-primary game-btn-sm" id="edgeQuickFixBtn">Sửa nhanh bản đồ</button>
+                <button type="button" class="game-btn game-btn-ghost game-btn-sm" id="edgeResetBtn">Khôi phục</button>
+              </div>
+            </div>
+            <label for="edgeTextarea" class="sr-only">Nội dung bản đồ để kiểm định</label>
+            <textarea id="edgeTextarea" class="edge-editor" rows="6" spellcheck="false"></textarea>
+            <div id="edgeResultArea" class="edge-output" aria-live="polite"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================================================================== -->
+    <!-- SCREEN 3: DFS 4 DIRECTION ORDERS ARENA                               -->
+    <!-- ==================================================================== -->
+    <section class="game-screen" id="screen-dfs" role="tabpanel" aria-labelledby="tab-dfs" hidden>
+      <div class="screen-head-bar">
+        <div>
+          <h1>Đấu trường 4 thứ tự hướng của DFS</h1>
+          <p>Cùng dùng <code>std::stack</code> đẩy ngược (<code>i = 3 → 0</code>), chỉ đổi thứ tự ưu tiên <code>U, R, D, L</code> có thể làm đường đi dài gấp <strong>10.24×</strong> tối ưu.</p>
+        </div>
+        <div class="seg-mini" role="group" aria-label="Chọn bản đồ phân tích 4 hướng DFS" id="dfsOrderCaseBar">
+          <button type="button" class="hero-chip is-active" data-dfs-case="maze50_0" aria-pressed="true">maze50_0 (50×50)</button>
+          <button type="button" class="hero-chip" data-dfs-case="maze50_1" aria-pressed="false">maze50_1</button>
+          <button type="button" class="hero-chip" data-dfs-case="maze30_0" aria-pressed="false">maze30_0</button>
+          <button type="button" class="hero-chip" data-dfs-case="maze10_0" aria-pressed="false">maze10_0</button>
+          <button type="button" class="hero-chip" data-dfs-case="cycle" aria-pressed="false">cycle (3×3)</button>
+          <button type="button" class="hero-chip" data-dfs-case="custom_multibranch" aria-pressed="false">custom_multibranch</button>
+        </div>
+      </div>
+
+      <div class="dfs-arena-grid" id="dfsFourGrid"></div>
+      <div class="panel dfs-bars-panel" id="dfsComparisonBars"></div>
+    </section>
+
+    <!-- ==================================================================== -->
+    <!-- SCREEN 4: CLEAN BENCHMARK LEADERBOARD & LIVE SPEED TEST              -->
+    <!-- ==================================================================== -->
+    <section class="game-screen" id="screen-benchmark" role="tabpanel" aria-labelledby="tab-bench" hidden>
+      <div class="screen-head-bar">
+        <div>
+          <h1>Benchmark hiệu năng BFS · DFS · A* trên <code>data/standard</code></h1>
+          <p>Mô phỏng đúng <code>src/benchmark.cpp</code> (warm-up + lặp thuần thuật toán, không tính I/O) và đối chiếu 100% với <code>data/standard/expected.csv</code>.</p>
+        </div>
+        <div class="bench-top-actions">
+          <button type="button" class="game-btn game-btn-primary" id="runLiveBenchBtn">▶ Chạy Benchmark trực tiếp</button>
+          <select id="benchRepeatsSelect" class="game-select select-compact" aria-label="Số lần lặp mỗi màn">
+            <option value="20">20 lần lặp</option>
+            <option value="50" selected>50 lần lặp</option>
+            <option value="100">100 lần lặp</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Progress & Source Switch Strip -->
+      <div class="panel bench-control-strip">
+        <div class="bench-strip-top">
+          <div class="seg-mini" role="group" aria-label="Chọn nguồn số liệu benchmark" id="benchSourceSwitch">
+            <button type="button" class="hero-chip is-active" data-bench-source="cpp" aria-pressed="true">Mốc thực đo C++17 (-O2 · 200 lần)</button>
+            <button type="button" class="hero-chip" data-bench-source="js" aria-pressed="false">Đo trực tiếp trên máy này (JS)</button>
+          </div>
+          <div class="bench-export-btns">
+            <button type="button" class="game-btn game-btn-ghost game-btn-sm" id="copyMdBtn">Chép Markdown</button>
+            <button type="button" class="game-btn game-btn-ghost game-btn-sm" id="exportCsvBtn">Tải CSV</button>
+          </div>
+        </div>
+        <div class="bench-progress-track">
+          <div class="bench-progress-fill" id="benchProgressFill" style="width:100%"></div>
+        </div>
+        <div class="bench-progress-msg tabular-num" id="benchProgressText">Sẵn sàng · Đang hiển thị mốc đo C++17 (g++ 15.2.0 -O2, 200 lần lặp, 13/13 OK).</div>
+      </div>
+
+      <!-- 3 Big Clean Headline KPIs -->
+      <div class="bench-kpi-row tabular-num" id="benchKpiStrip"></div>
+
+      <!-- ONE Spacious Interactive Chart/Terminal Card at a Time (ZERO Clutter!) -->
+      <div class="panel bench-visual-card">
+        <div class="panel-title-row">
+          <h2 id="benchViewTitle">Đường cong thời gian chạy (µs) theo độ khó</h2>
+          <div class="seg-mini" role="tablist" aria-label="Chọn biểu đồ hiển thị" id="benchChartTabs">
+            <button type="button" role="tab" class="hero-chip is-active" data-chart-tab="time" aria-selected="true">Thời gian (µs)</button>
+            <button type="button" role="tab" class="hero-chip" data-chart-tab="explored" aria-selected="false">Số ô khảo sát</button>
+            <button type="button" role="tab" class="hero-chip" data-chart-tab="steps" aria-selected="false">Độ dài đường đi</button>
+            <button type="button" role="tab" class="hero-chip" data-chart-tab="terminal" aria-selected="false">Log CLI C++</button>
+          </div>
+        </div>
+
+        <div class="chart-legend-row" id="benchChartLegend"></div>
+        <div class="bench-chart-stage" id="benchChartStage"></div>
+        <pre class="bench-cli-log tabular-num" id="benchTerminalOutput" hidden></pre>
+      </div>
+
+      <!-- Clean Airy 14-Case Leaderboard Table -->
+      <div class="panel bench-table-card">
+        <div class="panel-title-row">
+          <div>
+            <h2>Bảng xếp hạng toàn bộ bản đồ trong <code>data/</code></h2>
+            <p class="subtle-note">Nhấp vào bất kỳ màn nào để nhảy thẳng vào chơi và xem mô phỏng màn đó.</p>
+          </div>
+          <div class="seg-mini" role="group" aria-label="Lọc bảng theo nhóm data" id="benchFilterGroup">
+            <button type="button" class="hero-chip is-active" data-bench-filter="standard" aria-pressed="true">data/standard (14)</button>
+            <button type="button" class="hero-chip" data-bench-filter="easy" aria-pressed="false">10×10</button>
+            <button type="button" class="hero-chip" data-bench-filter="medium" aria-pressed="false">30×30</button>
+            <button type="button" class="hero-chip" data-bench-filter="hard" aria-pressed="false">50×50</button>
+            <button type="button" class="hero-chip" data-bench-filter="custom" aria-pressed="false">data/custom (6)</button>
+            <button type="button" class="hero-chip" data-bench-filter="all" aria-pressed="false">Tất cả (20)</button>
+          </div>
+        </div>
+
+        <div tabindex="0" role="region" aria-label="Bảng đối chiếu số liệu trong thư mục data" class="table-wrapper">
+          <table class="bench-table">
+            <thead>
+              <tr>
+                <th scope="col">Màn chơi</th>
+                <th scope="col">Độ khó</th>
+                <th scope="col">Expected</th>
+                <th scope="col">BFS (bước · ô · µs)</th>
+                <th scope="col">A* (bước · ô · µs)</th>
+                <th scope="col">A* tiết kiệm</th>
+                <th scope="col">DFS U-R-D-L (bước · ô)</th>
+                <th scope="col">Đối chiếu</th>
+              </tr>
+            </thead>
+            <tbody id="benchTableBody" class="tabular-num"></tbody>
+          </table>
+        </div>
+        <p class="subtle-note" id="benchEnvNote"></p>
+      </div>
+
+      <!-- Clean Team & Architecture Accordion (keeps Benchmark clean!) -->
+      <details class="panel team-accordion">
+        <summary>Kiến trúc C++17, phân công 4 thành viên &amp; lệnh chạy CLI</summary>
+        <div class="team-accordion-body">
+          <div class="team-cards">
+            <div class="team-pill"><strong>TV1 · @maverik00-a</strong><span><code>maze_io</code>, <code>main.cpp</code> — Đọc/kiểm lỗi bản đồ &amp; hiển thị màu</span></div>
+            <div class="team-pill"><strong>TV2 · @vuongkhanhchi1401-web</strong><span><code>bfs_solver</code>, <code>benchmark</code> — BFS &amp; đo thời gian đối chiếu CSV</span></div>
+            <div class="team-pill"><strong>TV3 · @nguyenvanphongbgg1-collab</strong><span><code>maze_types.h</code>, <code>dfs_solver</code> — DFS <code>std::stack</code> &amp; 4 thứ tự hướng</span></div>
+            <div class="team-pill"><strong>TV4 · @viethung0829-ai</strong><span><code>astar_solver</code> — A* Manhattan &amp; <code>validatePath()</code></span></div>
+          </div>
+          <pre class="stage-code"><code>g++ -std=c++17 -Wall -Wextra -Wpedantic -O2 -Iinclude src/main.cpp src/maze_io.cpp src/bfs_solver.cpp src/dfs_solver.cpp src/astar_solver.cpp src/benchmark.cpp -o build/maze_app.exe
+.\build\maze_app.exe --benchmark</code></pre>
+        </div>
+      </details>
+    </section>
+
+  </main>
+
+  <script defer src="maze-data.js"></script>
+  <script defer src="maze-engine.js"></script>
+  <script defer src="app.js"></script>
+</body>
+</html>
