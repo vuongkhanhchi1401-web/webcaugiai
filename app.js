@@ -1762,7 +1762,7 @@
 
     hudStats.innerHTML =
       `<div class="stat-tile"><span>Độ dài đường đi</span><strong class="${colorCls}">${stepDisplay}</strong></div>` +
-      `<div class="stat-tile"><span>Ô đã khảo sát</span><strong>${fmtInt(Math.min(arena.frame, sr.exploredCount))} / ${fmtInt(sr.exploredCount)}</strong></div>` +
+      `<div class="stat-tile"><span>Ô đã khảo sát</span><strong>${fmtInt(Math.min(arena.frame, sr.exploredCount))}/${fmtInt(sr.exploredCount)}</strong></div>` +
       saveTile;
 
     // Collapsible Memory Bag Drawer
