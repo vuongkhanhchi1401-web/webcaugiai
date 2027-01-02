@@ -65,20 +65,25 @@
     <section class="game-screen" id="screen-play" role="tabpanel" aria-labelledby="tab-play">
       <div class="arena-grid" id="arenaGrid">
 
-        <!-- LEFT: CLEAN WORLD & LEVEL SELECT (100% from data/) -->
+        <!-- LEFT: CLEAN WORLD & LEVEL SELECT (data/ + user datasets) -->
         <aside class="panel level-sidebar" aria-label="Chọn màn chơi trong thư mục data">
           <div class="panel-title-row">
             <h2>Kho bản đồ <code>data/</code></h2>
-            <span class="pill-count tabular-num">20 tệp</span>
+            <span class="pill-count tabular-num" id="totalMapCountBadge">20 tệp</span>
           </div>
 
-          <div class="world-pills" role="group" aria-label="Chọn nhóm bản đồ trong thư mục data" id="worldTabs">
+          <div class="world-pills" role="group" aria-label="Chọn nhóm bản đồ" id="worldTabs">
             <button type="button" class="world-pill" data-world="basic" aria-pressed="false"><span>Khởi động</span><small>★</small></button>
             <button type="button" class="world-pill is-active" data-world="easy" aria-pressed="true"><span>Dễ 10×10</span><small>★★</small></button>
             <button type="button" class="world-pill" data-world="medium" aria-pressed="false"><span>Vừa 30×30</span><small>★★★</small></button>
             <button type="button" class="world-pill" data-world="hard" aria-pressed="false"><span>Khó 50×50</span><small>★★★★</small></button>
-            <button type="button" class="world-pill" data-world="custom" aria-pressed="false"><span>data/custom (6 màn)</span><small>✦</small></button>
+            <button type="button" class="world-pill" data-world="custom" aria-pressed="false"><span>data/custom</span><small>6</small></button>
+            <button type="button" class="world-pill world-pill-user" data-world="user" aria-pressed="false"><span>Tự thêm</span><small id="userWorldCount">0</small></button>
           </div>
+
+          <button type="button" class="add-dataset-trigger" id="openAddDatasetBtn">
+            <span aria-hidden="true">＋</span> Thêm bộ dữ liệu (.txt / nhập tay)
+          </button>
 
           <div class="level-list" id="levelList"></div>
 
@@ -457,6 +462,7 @@
           <p>Mô phỏng đúng <code>src/benchmark.cpp</code> (warm-up + lặp thuần thuật toán, không tính I/O) và đối chiếu 100% với <code>data/standard/expected.csv</code>.</p>
         </div>
         <div class="bench-top-actions">
+          <button type="button" class="game-btn game-btn-soft" id="benchAddDatasetBtn">＋ Thêm dữ liệu</button>
           <button type="button" class="game-btn game-btn-primary" id="runLiveBenchBtn">▶ Chạy Benchmark trực tiếp</button>
           <select id="benchRepeatsSelect" class="game-select select-compact" aria-label="Số lần lặp mỗi màn">
             <option value="20">20 lần lặp</option>
@@ -517,7 +523,8 @@
             <button type="button" class="hero-chip" data-bench-filter="medium" aria-pressed="false">30×30</button>
             <button type="button" class="hero-chip" data-bench-filter="hard" aria-pressed="false">50×50</button>
             <button type="button" class="hero-chip" data-bench-filter="custom" aria-pressed="false">data/custom (6)</button>
-            <button type="button" class="hero-chip" data-bench-filter="all" aria-pressed="false">Tất cả (20)</button>
+            <button type="button" class="hero-chip" data-bench-filter="user" id="benchUserFilterBtn" aria-pressed="false">Tự thêm (0)</button>
+            <button type="button" class="hero-chip" data-bench-filter="all" id="benchAllFilterBtn" aria-pressed="false">Tất cả (20)</button>
           </div>
         </div>
 
@@ -558,6 +565,92 @@
     </section>
 
   </main>
+
+  <!-- NATIVE MODAL DIALOG: ADD / MANAGE USER DATASETS -->
+  <dialog id="datasetModal" class="dataset-dialog" closedby="any" aria-labelledby="datasetModalTitle">
+    <div class="dialog-head">
+      <div>
+        <h1 id="datasetModalTitle">Thêm bộ dữ liệu mê cung</h1>
+        <p class="dialog-sub">Tải 1 hoặc nhiều tệp <code>.txt</code> (hỗ trợ kèm <code>expected.csv</code>), dán tay hoặc tạo mê cung ngẫu nhiên. Tự lưu cục bộ trên trình duyệt.</p>
+      </div>
+      <button type="button" class="dialog-close-btn" id="closeDatasetModalBtn" aria-label="Đóng hộp thoại">✕</button>
+    </div>
+
+    <div class="dialog-tabs" role="tablist" aria-label="Chọn cách thêm bộ dữ liệu" id="datasetModalTabs">
+      <button type="button" role="tab" class="subtab is-active" data-ds-tab="upload" aria-selected="true" autofocus>Tải tệp (.txt / .csv)</button>
+      <button type="button" role="tab" class="subtab" data-ds-tab="paste" aria-selected="false">Nhập tay / Tạo mới</button>
+      <button type="button" role="tab" class="subtab" data-ds-tab="manage" aria-selected="false" id="datasetManageTabBtn">Đã thêm (0)</button>
+    </div>
+
+    <div class="dialog-body">
+      <!-- TAB 1: UPLOAD MULTIPLE .TXT + OPTIONAL EXPECTED.CSV -->
+      <section class="ds-pane" id="ds-pane-upload">
+        <label class="dropzone" id="datasetDropZone" for="datasetFileInput">
+          <input type="file" id="datasetFileInput" accept=".txt,.csv,text/plain,text/csv" multiple hidden>
+          <span class="dropzone-icon" aria-hidden="true">⬆</span>
+          <strong>Kéo thả tệp <code>.txt</code> mê cung vào đây hoặc bấm để chọn nhiều tệp</strong>
+          <small>Chuẩn định dạng C++17: dòng đầu <code>R C</code>, tiếp theo là lưới <code># . S E</code> (có thể tải kèm <code>expected.csv</code>)</small>
+        </label>
+
+        <div class="ds-status-banner" id="uploadFeedbackBanner" hidden></div>
+        <div class="ds-queue-list" id="datasetUploadQueue"></div>
+
+        <div class="dialog-footer">
+          <button type="button" class="game-btn game-btn-ghost" id="clearUploadQueueBtn" hidden>Xóa danh sách chờ</button>
+          <button type="button" class="game-btn game-btn-primary" id="confirmUploadDatasetBtn" disabled>
+            Thêm vào kho bản đồ
+          </button>
+        </div>
+      </section>
+
+      <!-- TAB 2: PASTE / TYPE / RANDOM GENERATOR -->
+      <section class="ds-pane" id="ds-pane-paste" hidden>
+        <div class="ds-form-grid">
+          <div class="ds-field">
+            <label for="customNameInput">Tên bộ dữ liệu / màn chơi</label>
+            <input type="text" id="customNameInput" class="game-input" placeholder="VD: test_bao_ve_1" maxlength="40" autocomplete="off">
+          </div>
+          <div class="ds-field ds-field-sm">
+            <label for="customExpectedInput">Đáp án chuẩn (tùy chọn)</label>
+            <input type="number" id="customExpectedInput" class="game-input tabular-num" placeholder="Để trống hoặc -1" min="-1" max="99999" step="1">
+          </div>
+        </div>
+
+        <div class="ds-gen-row">
+          <span class="group-label">Tạo nhanh:</span>
+          <button type="button" class="hero-chip" data-gen-preset="sample">Mẫu 5×6</button>
+          <button type="button" class="hero-chip" data-gen-preset="10">Ngẫu nhiên 10×10</button>
+          <button type="button" class="hero-chip" data-gen-preset="15">Ngẫu nhiên 15×15</button>
+          <button type="button" class="hero-chip" data-gen-preset="25">Ngẫu nhiên 25×25</button>
+          <button type="button" class="hero-chip" id="autoHeaderBtn">Tự điền dòng R C</button>
+        </div>
+
+        <div class="ds-field">
+          <label for="customMazeTextarea">Nội dung bản đồ (<code>R C</code> + lưới <code># . S E</code>)</label>
+          <textarea id="customMazeTextarea" class="edge-editor ds-textarea" rows="8" spellcheck="false" placeholder="5 6&#10;S..#..&#10;.#.#..&#10;.#....&#10;..##..&#10;....#E"></textarea>
+        </div>
+
+        <div class="ds-status-banner" id="customMazePreviewStatus">Nhập hoặc bấm tạo nhanh một bản đồ để kiểm tra hợp lệ tức thì.</div>
+
+        <div class="dialog-footer">
+          <button type="button" class="game-btn game-btn-primary" id="confirmPasteDatasetBtn" disabled>
+            Thêm mê cung này vào kho
+          </button>
+        </div>
+      </section>
+
+      <!-- TAB 3: MANAGE SAVED USER DATASETS -->
+      <section class="ds-pane" id="ds-pane-manage" hidden>
+        <p class="dialog-hint">Các tệp gốc trong <code>data/standard</code> và <code>data/custom</code> (20 tệp) luôn được giữ nguyên. Dưới đây là các bộ dữ liệu bạn vừa thêm:</p>
+        <div class="ds-manage-list" id="datasetManageList"></div>
+        <div class="dialog-footer">
+          <button type="button" class="game-btn game-btn-ghost ds-danger-btn" id="clearAllUserDatasetsBtn" hidden>
+            Xóa toàn bộ dữ liệu tự thêm
+          </button>
+        </div>
+      </section>
+    </div>
+  </dialog>
 
   <script defer src="maze-data.js"></script>
   <script defer src="maze-engine.js"></script>

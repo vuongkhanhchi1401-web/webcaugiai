@@ -20,6 +20,16 @@
   const fmtPct = (v) => v.toFixed(1) + '%';
   const fmtUs = (v) => (v == null ? '—' : v.toFixed(1) + ' µs');
   const coordStr = (r, c) => `(${r + 1}, ${c + 1})`;
+  const escHtml = (s) =>
+    String(s == null ? '' : s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+
+  const USER_DATASETS_STORAGE_KEY = 'maze_quest_user_datasets_v1';
+  const MAX_USER_GRID_DIM = 120;
+  const MAX_USER_FILE_BYTES = 262144; // 256 KB guard
 
   const DIR_VI = {
     U: '↑ Lên (U)',
@@ -28,14 +38,33 @@
     L: '← Trái (L)'
   };
 
+  function quickMeasureUs(fn, repeats) {
+    fn();
+    let reps = repeats || 8;
+    const t0 = performance.now();
+    for (let i = 0; i < reps; i++) fn();
+    let elapsedMs = performance.now() - t0;
+    if (elapsedMs < 2) {
+      const extra = Math.min(400, reps * 25);
+      const t1 = performance.now();
+      for (let i = 0; i < extra; i++) fn();
+      elapsedMs = performance.now() - t1;
+      reps = extra;
+    }
+    return elapsedMs > 0 ? (elapsedMs * 1000) / reps : null;
+  }
+
   // --------------------------------------------------------------------------
-  // 1. Precompute all 15 cases (verified 794/794 against compiled C++17)
+  // 1. Precompute built-in data/ cases + hydrate user-added datasets
   // --------------------------------------------------------------------------
   const SOLVED_MAP = new Map();
-  const SOLVED_LIST = DATA.MAZE_CASES.map((item) => {
+  const SOLVED_LIST = [];
+
+  function buildSolvedRecord(item) {
     const parsed = ENGINE.parseMazeText(item.raw);
     const rec = {
       ...item,
+      isUserAdded: Boolean(item.isUserAdded),
       parsed,
       maze: parsed.ok ? parsed.maze : null,
       bfs: null,
@@ -57,7 +86,7 @@
         res.junctionsCount = ENGINE.exploredJunctions(m, res).length;
         rec.dfs[preset.key] = res;
       }
-      if (item.expectedSteps !== null) {
+      if (item.expectedSteps !== null && item.expectedSteps !== undefined) {
         rec.expectedMatch =
           rec.bfs.steps === item.expectedSteps && rec.astar.steps === item.expectedSteps;
       }
@@ -65,10 +94,82 @@
         rec.astarSavingsPct =
           ((rec.bfs.exploredCount - rec.astar.exploredCount) / rec.bfs.exploredCount) * 100;
       }
+      if (rec.isUserAdded && !rec.cppBenchmarkUs) {
+        const reps = m.totalCells > 900 ? 3 : 8;
+        rec.jsBenchmarkUs = {
+          bfs: quickMeasureUs(() => ENGINE.solveBFS(m), reps),
+          dfs: quickMeasureUs(() => ENGINE.solveDFS(m, ENGINE.DEFAULT_DIRECTION_ORDER), reps),
+          astar: quickMeasureUs(() => ENGINE.solveAStar(m), reps)
+        };
+      }
     }
-    SOLVED_MAP.set(item.id, rec);
     return rec;
-  });
+  }
+
+  for (const item of DATA.MAZE_CASES) {
+    const rec = buildSolvedRecord(item);
+    SOLVED_MAP.set(rec.id, rec);
+    SOLVED_LIST.push(rec);
+  }
+
+  function loadStoredUserDatasets() {
+    try {
+      const raw = window.localStorage.getItem(USER_DATASETS_STORAGE_KEY);
+      if (!raw) return;
+      const arr = JSON.parse(raw);
+      if (!Array.isArray(arr)) return;
+      for (const item of arr) {
+        if (!item || typeof item.id !== 'string' || typeof item.raw !== 'string') continue;
+        if (SOLVED_MAP.has(item.id)) continue;
+        const rec = buildSolvedRecord({
+          id: item.id,
+          file: item.file || `user/${item.id}.txt`,
+          tier: 'user',
+          tierLabel: 'Tự thêm',
+          isStandard: false,
+          isUserAdded: true,
+          expectedSteps: typeof item.expectedSteps === 'number' ? item.expectedSteps : null,
+          cppBenchmarkUs: null,
+          description: item.description || 'Bộ dữ liệu do người dùng thêm trực tiếp vào ứng dụng.',
+          raw: item.raw
+        });
+        SOLVED_MAP.set(rec.id, rec);
+        SOLVED_LIST.push(rec);
+      }
+    } catch (_) {
+      // Ignore storage access errors in private mode
+    }
+  }
+
+  function saveUserDatasetsToStorage() {
+    try {
+      const userItems = SOLVED_LIST.filter((c) => c.isUserAdded).map((c) => ({
+        id: c.id,
+        file: c.file,
+        expectedSteps: c.expectedSteps,
+        description: c.description,
+        raw: c.raw
+      }));
+      window.localStorage.setItem(USER_DATASETS_STORAGE_KEY, JSON.stringify(userItems));
+    } catch (_) {
+      // Ignore storage quota errors gracefully
+    }
+  }
+
+  function makeUniqueCaseId(baseName) {
+    const cleaned = String(baseName || 'user_maze')
+      .replace(/\.txt$/i, '')
+      .trim()
+      .replace(/[^a-zA-Z0-9_-]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 32) || 'user_maze';
+    if (!SOLVED_MAP.has(cleaned)) return cleaned;
+    let n = 2;
+    while (SOLVED_MAP.has(`${cleaned}_${n}`)) n++;
+    return `${cleaned}_${n}`;
+  }
+
+  loadStoredUserDatasets();
 
   const SNAP_CACHE = new Map();
   function getSnappedResult(caseId, algoId, dfsOrderKey) {
@@ -984,14 +1085,23 @@
   const raceDfsNote = document.getElementById('raceDfsNote');
   const raceAstarNote = document.getElementById('raceAstarNote');
 
-  // Populate Quick Level Selector for Full-Width Race Mode (all valid data/ mazes)
-  if (raceLevelSelect) {
+  // Populate Quick Level Selector for Full-Width Race Mode (all valid mazes including user-added)
+  function rebuildRaceLevelSelect() {
+    if (!raceLevelSelect) return;
+    raceLevelSelect.innerHTML = '';
     SOLVED_LIST.filter((c) => c.parsed.ok).forEach((c) => {
       const opt = document.createElement('option');
       opt.value = c.id;
-      opt.textContent = `${c.id} (${c.maze.rows}×${c.maze.cols} · ${c.bfs.found ? c.bfs.steps + ' bước' : 'bị chặn'})`;
+      const prefix = c.isUserAdded ? '★ ' : '';
+      opt.textContent = `${prefix}${c.id} (${c.maze.rows}×${c.maze.cols} · ${c.bfs.found ? c.bfs.steps + ' bước' : 'bị chặn'})`;
       raceLevelSelect.appendChild(opt);
     });
+    const cur = SOLVED_MAP.get(arena.caseId);
+    if (cur && cur.parsed.ok) raceLevelSelect.value = cur.id;
+  }
+
+  if (raceLevelSelect) {
+    rebuildRaceLevelSelect();
     raceLevelSelect.addEventListener('change', () => {
       selectLevel(raceLevelSelect.value);
     });
@@ -1110,6 +1220,16 @@
   function renderWorldLevels() {
     const items = SOLVED_LIST.filter((c) => c.tier === arena.world);
     levelList.innerHTML = '';
+    if (items.length === 0 && arena.world === 'user') {
+      const empty = document.createElement('div');
+      empty.className = 'level-empty-state';
+      empty.innerHTML =
+        `<span>Chưa có bộ dữ liệu tự thêm nào.</span>` +
+        `<button type="button" class="game-btn game-btn-primary game-btn-sm" id="emptyAddDatasetBtn">＋ Thêm bộ dữ liệu ngay</button>`;
+      empty.querySelector('#emptyAddDatasetBtn').addEventListener('click', () => openDatasetModal('upload'));
+      levelList.appendChild(empty);
+      return;
+    }
     items.forEach((c, idx) => {
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -1123,10 +1243,31 @@
         : !c.bfs.found
           ? 'Bị chặn'
           : `${c.bfs.steps} bước`;
+      const delHtml = c.isUserAdded
+        ? `<span class="level-del-btn" role="button" tabindex="0" data-del-case="${escHtml(c.id)}" title="Xóa bản đồ này" aria-label="Xóa ${escHtml(c.id)}">✕</span>`
+        : '';
       btn.innerHTML =
-        `<div><span class="level-card-name">${c.id}</span><span class="level-card-sub tabular-num">${sub}</span></div>` +
-        `<span class="level-card-tag tabular-num">${tag}</span>`;
-      btn.addEventListener('click', () => selectLevel(c.id));
+        `<div><span class="level-card-name">${escHtml(c.id)}</span><span class="level-card-sub tabular-num">${escHtml(sub)}</span></div>` +
+        `<span class="level-card-actions"><span class="level-card-tag tabular-num">${escHtml(tag)}</span>${delHtml}</span>`;
+      btn.addEventListener('click', (ev) => {
+        const del = ev.target.closest('[data-del-case]');
+        if (del) {
+          ev.stopPropagation();
+          removeUserCase(del.dataset.delCase);
+          return;
+        }
+        selectLevel(c.id);
+      });
+      const delEl = btn.querySelector('[data-del-case]');
+      if (delEl) {
+        delEl.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter' || ev.key === ' ') {
+            ev.preventDefault();
+            ev.stopPropagation();
+            removeUserCase(delEl.dataset.delCase);
+          }
+        });
+      }
       levelList.appendChild(btn);
     });
   }
@@ -1468,7 +1609,7 @@
 
     renderWorldLevels();
     stageLevelName.textContent = rec.id;
-    levelBrief.innerHTML = `<strong>${rec.file}</strong><br>${rec.description}`;
+    levelBrief.innerHTML = `<strong>${escHtml(rec.file)}</strong>${escHtml(rec.description)}`;
 
     if (!rec.parsed.ok) {
       if (arenaGrid) arenaGrid.classList.remove('is-race-mode');
@@ -1482,7 +1623,7 @@
       manualControlsWrap.hidden = true;
       memoryDrawer.hidden = true;
       if (stageInvalidBadge) stageInvalidBadge.textContent = `MazeStatus::${rec.parsed.statusName} · Mã thoát 2`;
-      if (stageInvalidTitle) stageInvalidTitle.innerHTML = `Bản đồ <code>${rec.file}</code> không hợp lệ!`;
+      if (stageInvalidTitle) stageInvalidTitle.innerHTML = `Bản đồ <code>${escHtml(rec.file)}</code> không hợp lệ!`;
       stageInvalidRaw.textContent = rec.raw;
       stageInvalidMsg.textContent = `loadMazeFromFile() phát hiện: ${rec.parsed.errorMessage}`;
       hudStats.innerHTML =
@@ -2061,8 +2202,14 @@
   worldBtns.forEach((btn) => {
     btn.addEventListener('click', () => {
       arena.world = btn.dataset.world;
+      worldBtns.forEach((b) => {
+        const active = b === btn;
+        b.classList.toggle('is-active', active);
+        b.setAttribute('aria-pressed', String(active));
+      });
       const list = SOLVED_LIST.filter((c) => c.tier === arena.world);
       if (list.length > 0) selectLevel(list[0].id);
+      else renderWorldLevels();
     });
   });
 
@@ -2171,7 +2318,12 @@
   });
 
   jumpFixInvalidBtn.addEventListener('click', () => {
-    const match = DATA.EDGE_SAMPLES.find((s) => s.id === arena.caseId) || DATA.EDGE_SAMPLES[0];
+    const curRec = SOLVED_MAP.get(arena.caseId);
+    const match =
+      DATA.EDGE_SAMPLES.find((s) => s.id === arena.caseId) ||
+      (curRec && !curRec.parsed.ok
+        ? { id: curRec.id, title: curRec.file, raw: curRec.raw, note: curRec.description }
+        : DATA.EDGE_SAMPLES[0]);
     switchScreen('learn');
     switchLearnSubTab('edge');
     selectEdgeSample(match);
@@ -2179,6 +2331,8 @@
 
   // Keyboard support for Manual Snake WASD & Play/Pause
   document.addEventListener('keydown', (ev) => {
+    const modalEl = document.getElementById('datasetModal');
+    if (modalEl && modalEl.open) return;
     const tag = (ev.target && ev.target.tagName) || '';
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || ev.metaKey || ev.ctrlKey || ev.altKey) {
       return;
@@ -2512,8 +2666,32 @@
   // --------------------------------------------------------------------------
   const dfsFourGrid = document.getElementById('dfsFourGrid');
   const dfsComparisonBars = document.getElementById('dfsComparisonBars');
-  const dfsCaseBtns = Array.from(document.querySelectorAll('#dfsOrderCaseBar [data-dfs-case]'));
+  const dfsOrderCaseBar = document.getElementById('dfsOrderCaseBar');
   let dfsCompareCaseId = 'maze50_0';
+
+  function syncDfsUserCaseButtons() {
+    if (!dfsOrderCaseBar) return;
+    dfsOrderCaseBar.querySelectorAll('[data-user-dfs="1"]').forEach((el) => el.remove());
+    const userSolvable = SOLVED_LIST.filter((c) => c.isUserAdded && c.parsed.ok && c.bfs.found);
+    for (const c of userSolvable) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'hero-chip' + (c.id === dfsCompareCaseId ? ' is-active' : '');
+      btn.dataset.dfsCase = c.id;
+      btn.dataset.userDfs = '1';
+      btn.setAttribute('aria-pressed', String(c.id === dfsCompareCaseId));
+      btn.textContent = `★ ${c.id}`;
+      dfsOrderCaseBar.appendChild(btn);
+    }
+    if (!SOLVED_MAP.has(dfsCompareCaseId)) {
+      dfsCompareCaseId = 'maze50_0';
+    }
+    dfsOrderCaseBar.querySelectorAll('[data-dfs-case]').forEach((b) => {
+      const active = b.dataset.dfsCase === dfsCompareCaseId;
+      b.classList.toggle('is-active', active);
+      b.setAttribute('aria-pressed', String(active));
+    });
+  }
 
   function renderDfsArena() {
     const rec = SOLVED_MAP.get(dfsCompareCaseId);
@@ -2574,17 +2752,19 @@
       .join('');
   }
 
-  dfsCaseBtns.forEach((btn) => {
-    btn.addEventListener('click', () => {
+  if (dfsOrderCaseBar) {
+    dfsOrderCaseBar.addEventListener('click', (ev) => {
+      const btn = ev.target.closest('[data-dfs-case]');
+      if (!btn) return;
       dfsCompareCaseId = btn.dataset.dfsCase;
-      dfsCaseBtns.forEach((b) => {
+      dfsOrderCaseBar.querySelectorAll('[data-dfs-case]').forEach((b) => {
         const active = b === btn;
         b.classList.toggle('is-active', active);
         b.setAttribute('aria-pressed', String(active));
       });
       renderDfsArena();
     });
-  });
+  }
 
   // --------------------------------------------------------------------------
   // 8. SCREEN 4 — CLEAN BENCHMARK LEADERBOARD & LIVE SPEED RUNNER
@@ -2617,7 +2797,8 @@
 
   function getTimings(c) {
     if (!c.parsed.ok) return null;
-    if (bench.source === 'js' && c.jsBenchmarkUs) return c.jsBenchmarkUs;
+    if ((bench.source === 'js' || !c.cppBenchmarkUs) && c.jsBenchmarkUs) return c.jsBenchmarkUs;
+    if (!c.cppBenchmarkUs) return { bfs: null, astar: null, dfs: null };
     return {
       bfs: c.cppBenchmarkUs.bfs,
       astar: c.cppBenchmarkUs.astarRef,
@@ -2855,37 +3036,45 @@
     });
 
     benchTableBody.innerHTML = '';
+    if (filtered.length === 0) {
+      const tr = document.createElement('tr');
+      tr.innerHTML = `<td colspan="8" style="text-align:center;color:var(--ink-muted);padding:1.25rem;">Chưa có bản đồ tự thêm nào. Bấm <strong>＋ Thêm dữ liệu</strong> phía trên để tải tệp <code>.txt</code> hoặc nhập bản đồ mới.</td>`;
+      benchTableBody.appendChild(tr);
+    }
     for (const c of filtered) {
       const tr = document.createElement('tr');
       if (!c.parsed.ok) {
         tr.className = 'is-invalid-row is-clickable';
         tr.innerHTML =
-          `<th scope="row">${c.id}</th>` +
-          `<td>${c.tierLabel}</td>` +
-          `<td>${c.parsed.statusName}</td>` +
+          `<th scope="row">${escHtml(c.id)}</th>` +
+          `<td>${escHtml(c.tierLabel)}</td>` +
+          `<td>${escHtml(c.parsed.statusName)}</td>` +
           `<td>—</td><td>—</td><td>—</td><td>—</td>` +
           `<td class="verdict-err">Bắt lỗi Exit 2 ✓</td>`;
       } else {
         tr.className = 'is-clickable';
         const t = getTimings(c);
-        const sp = t.bfs / Math.max(0.01, t.astar);
+        const sp = t && t.bfs > 0 && t.astar > 0 ? t.bfs / t.astar : null;
+        const spTxt = sp != null ? ` · ${sp.toFixed(2)}×` : '';
         const save =
           c.astarSavingsPct > 0
-            ? `<span class="save-strong">−${fmtPct(c.astarSavingsPct)}</span> · ${sp.toFixed(2)}×`
-            : `0% · ${sp.toFixed(2)}×`;
+            ? `<span class="save-strong">−${fmtPct(c.astarSavingsPct)}</span>${spTxt}`
+            : `0%${spTxt}`;
         const verdict =
           c.expectedSteps === null
-            ? `<span class="verdict-custom">data/custom ✓</span>`
+            ? c.isUserAdded
+              ? `<span class="verdict-user">Tự thêm ✓</span>`
+              : `<span class="verdict-custom">data/custom ✓</span>`
             : c.expectedMatch
               ? `<span class="verdict-ok">Khớp CSV ✓</span>`
               : `<span class="verdict-err">Lệch</span>`;
 
         tr.innerHTML =
-          `<th scope="row">${c.id}</th>` +
+          `<th scope="row">${escHtml(c.id)}</th>` +
           `<td>${c.maze.rows}×${c.maze.cols} · ${fmtPct(c.maze.wallRatio * 100)} tường</td>` +
           `<td><strong>${c.expectedSteps === null ? '—' : c.expectedSteps}</strong></td>` +
-          `<td><strong>${c.bfs.steps}</strong> · ${fmtInt(c.bfs.exploredCount)} ô · ${fmtUs(t.bfs)}</td>` +
-          `<td><strong>${c.astar.steps}</strong> · ${fmtInt(c.astar.exploredCount)} ô · ${fmtUs(t.astar)}</td>` +
+          `<td><strong>${c.bfs.steps}</strong> · ${fmtInt(c.bfs.exploredCount)} ô · ${fmtUs(t ? t.bfs : null)}</td>` +
+          `<td><strong>${c.astar.steps}</strong> · ${fmtInt(c.astar.exploredCount)} ô · ${fmtUs(t ? t.astar : null)}</td>` +
           `<td>${save}</td>` +
           `<td><strong>${c.dfs['U-R-D-L'].steps}</strong> · ${fmtInt(c.dfs['U-R-D-L'].exploredCount)} ô</td>` +
           `<td>${verdict}</td>`;
@@ -2952,7 +3141,9 @@
       b.setAttribute('aria-pressed', String(active));
     });
     benchProgressFill.style.width = '100%';
-    benchProgressText.textContent = `Hoàn tất Benchmark trực tiếp (13/13 màn data/standard OK + 2 màn custom · trung bình ${repeats} lần lặp).`;
+    const userValidCount = valid.filter((c) => c.isUserAdded).length;
+    const userNote = userValidCount > 0 ? ` + ${userValidCount} màn tự thêm` : '';
+    benchProgressText.textContent = `Hoàn tất Benchmark trực tiếp (13/13 màn data/standard OK + 2 màn custom${userNote} · trung bình ${repeats} lần lặp).`;
     playSfx('win');
     renderBenchmarkScreen();
   }
@@ -3038,6 +3229,477 @@
     a.remove();
     URL.revokeObjectURL(url);
   });
+
+  // --------------------------------------------------------------------------
+  // 8B. USER DATASET MANAGER (UPLOAD .TXT/.CSV + PASTE + RANDOM GENERATOR)
+  // --------------------------------------------------------------------------
+  const totalMapCountBadge = document.getElementById('totalMapCountBadge');
+  const userWorldCount = document.getElementById('userWorldCount');
+  const benchUserFilterBtn = document.getElementById('benchUserFilterBtn');
+  const benchAllFilterBtn = document.getElementById('benchAllFilterBtn');
+  const openAddDatasetBtn = document.getElementById('openAddDatasetBtn');
+  const benchAddDatasetBtn = document.getElementById('benchAddDatasetBtn');
+
+  const datasetModal = document.getElementById('datasetModal');
+  const closeDatasetModalBtn = document.getElementById('closeDatasetModalBtn');
+  const datasetModalTabs = Array.from(document.querySelectorAll('#datasetModalTabs [data-ds-tab]'));
+  const datasetManageTabBtn = document.getElementById('datasetManageTabBtn');
+  const dsPanes = {
+    upload: document.getElementById('ds-pane-upload'),
+    paste: document.getElementById('ds-pane-paste'),
+    manage: document.getElementById('ds-pane-manage')
+  };
+
+  const datasetDropZone = document.getElementById('datasetDropZone');
+  const datasetFileInput = document.getElementById('datasetFileInput');
+  const uploadFeedbackBanner = document.getElementById('uploadFeedbackBanner');
+  const datasetUploadQueue = document.getElementById('datasetUploadQueue');
+  const clearUploadQueueBtn = document.getElementById('clearUploadQueueBtn');
+  const confirmUploadDatasetBtn = document.getElementById('confirmUploadDatasetBtn');
+
+  const customNameInput = document.getElementById('customNameInput');
+  const customExpectedInput = document.getElementById('customExpectedInput');
+  const customMazeTextarea = document.getElementById('customMazeTextarea');
+  const customMazePreviewStatus = document.getElementById('customMazePreviewStatus');
+  const confirmPasteDatasetBtn = document.getElementById('confirmPasteDatasetBtn');
+  const autoHeaderBtn = document.getElementById('autoHeaderBtn');
+  const genPresetBtns = Array.from(document.querySelectorAll('[data-gen-preset]'));
+
+  const datasetManageList = document.getElementById('datasetManageList');
+  const clearAllUserDatasetsBtn = document.getElementById('clearAllUserDatasetsBtn');
+
+  let stagedUploads = [];
+  let stagedExpectedMap = new Map();
+
+  function syncAllDatasetViews() {
+    const userCount = SOLVED_LIST.filter((c) => c.isUserAdded).length;
+    if (totalMapCountBadge) totalMapCountBadge.textContent = `${SOLVED_LIST.length} tệp`;
+    if (userWorldCount) userWorldCount.textContent = String(userCount);
+    if (benchUserFilterBtn) benchUserFilterBtn.textContent = `Tự thêm (${userCount})`;
+    if (benchAllFilterBtn) benchAllFilterBtn.textContent = `Tất cả (${SOLVED_LIST.length})`;
+    if (datasetManageTabBtn) datasetManageTabBtn.textContent = `Đã thêm (${userCount})`;
+    rebuildRaceLevelSelect();
+    syncDfsUserCaseButtons();
+    renderWorldLevels();
+    renderDatasetManageList();
+    if (activeScreen === 'benchmark') renderBenchmarkScreen();
+    else if (activeScreen === 'dfs') renderDfsArena();
+  }
+
+  function addUserCases(entries, openFirst) {
+    let firstId = null;
+    for (const entry of entries) {
+      const id = makeUniqueCaseId(entry.name || entry.filename);
+      const safeFile = entry.filename ? `user/${entry.filename}` : `user/${id}.txt`;
+      const p = ENGINE.parseMazeText(entry.raw);
+      const desc = p.ok
+        ? `Bộ dữ liệu tự thêm (${p.maze.rows}×${p.maze.cols}, tường ${fmtPct(p.maze.wallRatio * 100)}).`
+        : `Tệp tự thêm lỗi dữ liệu: ${p.statusName} (${p.errorMessage}).`;
+      const rec = buildSolvedRecord({
+        id,
+        file: safeFile,
+        tier: 'user',
+        tierLabel: 'Tự thêm',
+        isStandard: false,
+        isUserAdded: true,
+        expectedSteps: typeof entry.expectedSteps === 'number' && !Number.isNaN(entry.expectedSteps) ? entry.expectedSteps : null,
+        cppBenchmarkUs: null,
+        description: desc,
+        raw: entry.raw
+      });
+      SOLVED_MAP.set(rec.id, rec);
+      SOLVED_LIST.push(rec);
+      if (!firstId) firstId = rec.id;
+    }
+    saveUserDatasetsToStorage();
+    syncAllDatasetViews();
+    if (openFirst && firstId) {
+      selectLevel(firstId);
+      switchScreen('play');
+    }
+    return firstId;
+  }
+
+  function removeUserCase(caseId) {
+    const idx = SOLVED_LIST.findIndex((c) => c.id === caseId && c.isUserAdded);
+    if (idx === -1) return;
+    SOLVED_LIST.splice(idx, 1);
+    SOLVED_MAP.delete(caseId);
+    for (const key of Array.from(SNAP_CACHE.keys())) {
+      if (key.startsWith(`${caseId}:`)) SNAP_CACHE.delete(key);
+    }
+    saveUserDatasetsToStorage();
+    syncAllDatasetViews();
+    if (arena.caseId === caseId) {
+      const remainingUser = SOLVED_LIST.filter((c) => c.isUserAdded);
+      if (remainingUser.length > 0) selectLevel(remainingUser[0].id);
+      else selectLevel('maze10_0');
+    }
+  }
+
+  function switchDatasetModalTab(tabKey) {
+    datasetModalTabs.forEach((b) => {
+      const active = b.dataset.dsTab === tabKey;
+      b.classList.toggle('is-active', active);
+      b.setAttribute('aria-selected', String(active));
+    });
+    Object.entries(dsPanes).forEach(([k, el]) => {
+      if (el) el.hidden = k !== tabKey;
+    });
+    if (tabKey === 'manage') renderDatasetManageList();
+  }
+
+  function openDatasetModal(initialTab) {
+    if (!datasetModal) return;
+    stopAiPlay();
+    switchDatasetModalTab(initialTab || 'upload');
+    renderDatasetManageList();
+    if (!datasetModal.open) datasetModal.showModal();
+  }
+
+  function parseExpectedCsv(text) {
+    const map = new Map();
+    const lines = String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/);
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed || /^file\s*,/i.test(trimmed)) continue;
+      const parts = trimmed.split(',').map((s) => s.trim());
+      if (parts.length < 2) continue;
+      const num = Number(parts[1]);
+      if (!Number.isInteger(num)) continue;
+      const base = parts[0].split(/[\\/]/).pop().toLowerCase();
+      map.set(base, num);
+      map.set(base.replace(/\.txt$/i, ''), num);
+    }
+    return map;
+  }
+
+  function renderUploadQueue() {
+    if (!datasetUploadQueue) return;
+    datasetUploadQueue.innerHTML = '';
+    const validToImport = stagedUploads.filter((u) => !u.tooLarge);
+
+    if (stagedUploads.length === 0) {
+      if (clearUploadQueueBtn) clearUploadQueueBtn.hidden = true;
+      if (confirmUploadDatasetBtn) {
+        confirmUploadDatasetBtn.disabled = true;
+        confirmUploadDatasetBtn.textContent = 'Thêm vào kho bản đồ';
+      }
+      return;
+    }
+
+    if (clearUploadQueueBtn) clearUploadQueueBtn.hidden = false;
+    if (confirmUploadDatasetBtn) {
+      confirmUploadDatasetBtn.disabled = validToImport.length === 0;
+      confirmUploadDatasetBtn.textContent =
+        validToImport.length > 0
+          ? `Thêm ${validToImport.length} tệp vào kho bản đồ`
+          : 'Không có tệp hợp lệ để thêm';
+    }
+
+    stagedUploads.forEach((item, idx) => {
+      const row = document.createElement('div');
+      row.className = 'ds-item-row';
+      let summary = '';
+      if (item.tooLarge) {
+        summary = `Quá giới hạn (tối đa ${MAX_USER_GRID_DIM}×${MAX_USER_GRID_DIM} / 256 KB) — sẽ bị bỏ qua.`;
+      } else if (item.parsed.ok) {
+        const m = item.parsed.maze;
+        const b = ENGINE.solveBFS(m);
+        const expNote = item.expectedSteps !== null ? ` · CSV: ${item.expectedSteps}` : '';
+        summary = b.found
+          ? `✓ Hợp lệ · ${m.rows}×${m.cols} · Tối ưu ${b.steps} bước${expNote}`
+          : `✓ Hợp lệ · ${m.rows}×${m.cols} · Bị chặn (-1 · Exit 3)${expNote}`;
+      } else {
+        summary = `⚠ Lỗi dữ liệu (${item.parsed.statusName} · Exit 2) — vẫn thêm được để kiểm thử bắt lỗi`;
+      }
+      row.innerHTML =
+        `<div class="ds-item-meta"><strong>${escHtml(item.filename)}</strong><span class="tabular-num">${escHtml(summary)}</span></div>` +
+        `<div class="ds-item-btns"><button type="button" class="game-btn game-btn-ghost game-btn-sm" data-rm-stage="${idx}">Bỏ</button></div>`;
+      row.querySelector('[data-rm-stage]').addEventListener('click', () => {
+        stagedUploads.splice(idx, 1);
+        renderUploadQueue();
+      });
+      datasetUploadQueue.appendChild(row);
+    });
+  }
+
+  async function handleDroppedFiles(fileList) {
+    const files = Array.from(fileList || []);
+    if (files.length === 0) return;
+
+    let csvCount = 0;
+    let addedCount = 0;
+    for (const f of files) {
+      if (/\.csv$/i.test(f.name)) {
+        const txt = await f.text();
+        const parsedMap = parseExpectedCsv(txt);
+        for (const [k, v] of parsedMap.entries()) stagedExpectedMap.set(k, v);
+        csvCount++;
+      }
+    }
+
+    for (const f of files) {
+      if (/\.csv$/i.test(f.name)) continue;
+      if (f.size > MAX_USER_FILE_BYTES) {
+        stagedUploads.push({ filename: f.name, raw: '', parsed: { ok: false, statusName: 'TooLarge' }, expectedSteps: null, tooLarge: true });
+        addedCount++;
+        continue;
+      }
+      const raw = (await f.text()).replace(/^\uFEFF/, '');
+      const parsed = ENGINE.parseMazeText(raw);
+      const tooLarge = parsed.ok && (parsed.maze.rows > MAX_USER_GRID_DIM || parsed.maze.cols > MAX_USER_GRID_DIM);
+      const keyFull = f.name.toLowerCase();
+      const keyBase = keyFull.replace(/\.txt$/i, '');
+      const exp = stagedExpectedMap.has(keyFull)
+        ? stagedExpectedMap.get(keyFull)
+        : stagedExpectedMap.has(keyBase)
+          ? stagedExpectedMap.get(keyBase)
+          : null;
+      stagedUploads.push({ filename: f.name, raw, parsed, expectedSteps: exp, tooLarge });
+      addedCount++;
+    }
+
+    if (csvCount > 0) {
+      for (const item of stagedUploads) {
+        const keyFull = item.filename.toLowerCase();
+        const keyBase = keyFull.replace(/\.txt$/i, '');
+        if (stagedExpectedMap.has(keyFull)) item.expectedSteps = stagedExpectedMap.get(keyFull);
+        else if (stagedExpectedMap.has(keyBase)) item.expectedSteps = stagedExpectedMap.get(keyBase);
+      }
+    }
+
+    if (uploadFeedbackBanner) {
+      uploadFeedbackBanner.hidden = false;
+      uploadFeedbackBanner.className = 'ds-status-banner is-ok';
+      uploadFeedbackBanner.textContent =
+        csvCount > 0
+          ? `Đã đọc ${addedCount} tệp bản đồ và khớp đáp án từ ${csvCount} tệp CSV (${stagedExpectedMap.size / 2 | 0} mục).`
+          : `Đã nạp ${addedCount} tệp vào danh sách xem trước. Kiểm tra rồi bấm nút bên dưới để thêm.`;
+    }
+    renderUploadQueue();
+  }
+
+  function generateSolvableRandomMaze(n) {
+    for (let attempt = 0; attempt < 30; attempt++) {
+      const wallProb = n <= 10 ? 0.25 : n <= 15 ? 0.27 : 0.29;
+      const grid = [];
+      for (let r = 0; r < n; r++) {
+        let row = '';
+        for (let c = 0; c < n; c++) {
+          if (r === 0 && c === 0) row += 'S';
+          else if (r === n - 1 && c === n - 1) row += 'E';
+          else row += Math.random() < wallProb ? '#' : '.';
+        }
+        grid.push(row);
+      }
+      const raw = `${n} ${n}\n${grid.join('\n')}`;
+      const p = ENGINE.parseMazeText(raw);
+      if (p.ok) {
+        const b = ENGINE.solveBFS(p.maze);
+        if (b.found && b.steps >= n) return raw;
+      }
+    }
+    const lines = [];
+    for (let r = 0; r < n; r++) {
+      let row = '';
+      for (let c = 0; c < n; c++) row += r === 0 && c === 0 ? 'S' : r === n - 1 && c === n - 1 ? 'E' : '.';
+      lines.push(row);
+    }
+    return `${n} ${n}\n${lines.join('\n')}`;
+  }
+
+  function updatePastePreview() {
+    if (!customMazeTextarea || !customMazePreviewStatus || !confirmPasteDatasetBtn) return;
+    const raw = customMazeTextarea.value.replace(/^\uFEFF/, '');
+    if (!raw.trim()) {
+      customMazePreviewStatus.className = 'ds-status-banner';
+      customMazePreviewStatus.textContent = 'Nhập hoặc bấm tạo nhanh một bản đồ để kiểm tra hợp lệ tức thì.';
+      confirmPasteDatasetBtn.disabled = true;
+      return;
+    }
+    const p = ENGINE.parseMazeText(raw);
+    if (p.ok) {
+      const m = p.maze;
+      if (m.rows > MAX_USER_GRID_DIM || m.cols > MAX_USER_GRID_DIM) {
+        customMazePreviewStatus.className = 'ds-status-banner is-err';
+        customMazePreviewStatus.textContent = `Kích thước ${m.rows}×${m.cols} vượt giới hạn ${MAX_USER_GRID_DIM}×${MAX_USER_GRID_DIM}.`;
+        confirmPasteDatasetBtn.disabled = true;
+        return;
+      }
+      const b = ENGINE.solveBFS(m);
+      const a = ENGINE.solveAStar(m);
+      const save = b.exploredCount > 0 ? ((b.exploredCount - a.exploredCount) / b.exploredCount) * 100 : 0;
+      customMazePreviewStatus.className = 'ds-status-banner is-ok';
+      customMazePreviewStatus.textContent = b.found
+        ? `✓ Hợp lệ (${m.rows}×${m.cols}) · Tối ưu ${b.steps} bước · BFS mở ${b.exploredCount} ô, A* mở ${a.exploredCount} ô (giảm ${fmtPct(save)}).`
+        : `✓ Bản đồ hợp lệ (${m.rows}×${m.cols}) nhưng không có lối ra (Exit 3 · steps = -1).`;
+      confirmPasteDatasetBtn.disabled = false;
+    } else {
+      customMazePreviewStatus.className = 'ds-status-banner is-warn';
+      customMazePreviewStatus.textContent = `⚠ Lỗi dữ liệu (${p.statusName} · Exit 2): ${p.errorMessage} — Bạn vẫn có thể thêm để kiểm thử bắt lỗi, hoặc bấm "Tự điền dòng R C".`;
+      confirmPasteDatasetBtn.disabled = false;
+    }
+  }
+
+  function renderDatasetManageList() {
+    if (!datasetManageList) return;
+    const userCases = SOLVED_LIST.filter((c) => c.isUserAdded);
+    datasetManageList.innerHTML = '';
+    if (clearAllUserDatasetsBtn) clearAllUserDatasetsBtn.hidden = userCases.length === 0;
+    if (userCases.length === 0) {
+      datasetManageList.innerHTML = `<div class="ds-status-banner">Bạn chưa thêm bộ dữ liệu nào. Dùng thẻ <strong>Tải tệp (.txt / .csv)</strong> hoặc <strong>Nhập tay / Tạo mới</strong> để thêm ngay!</div>`;
+      return;
+    }
+    for (const c of userCases) {
+      const row = document.createElement('div');
+      row.className = 'ds-item-row';
+      const meta = c.parsed.ok
+        ? `${c.maze.rows}×${c.maze.cols} · ${c.bfs.found ? `Tối ưu ${c.bfs.steps} bước (A* giảm ${fmtPct(c.astarSavingsPct)})` : 'Bị chặn (-1)'}`
+        : `Lỗi dữ liệu: ${c.parsed.statusName} (Exit 2)`;
+      row.innerHTML =
+        `<div class="ds-item-meta"><strong>${escHtml(c.id)}</strong><span class="tabular-num">${escHtml(meta)}</span></div>` +
+        `<div class="ds-item-btns">` +
+        `<button type="button" class="game-btn game-btn-soft game-btn-sm" data-open-user="${escHtml(c.id)}">Mở ngay</button>` +
+        `<button type="button" class="game-btn game-btn-ghost game-btn-sm ds-danger-btn" data-del-user="${escHtml(c.id)}">Xóa</button>` +
+        `</div>`;
+      row.querySelector('[data-open-user]').addEventListener('click', () => {
+        if (datasetModal && datasetModal.open) datasetModal.close();
+        selectLevel(c.id);
+        switchScreen('play');
+      });
+      row.querySelector('[data-del-user]').addEventListener('click', () => {
+        removeUserCase(c.id);
+      });
+      datasetManageList.appendChild(row);
+    }
+  }
+
+  if (openAddDatasetBtn) openAddDatasetBtn.addEventListener('click', () => openDatasetModal('upload'));
+  if (benchAddDatasetBtn) benchAddDatasetBtn.addEventListener('click', () => openDatasetModal('upload'));
+  if (closeDatasetModalBtn && datasetModal) {
+    closeDatasetModalBtn.addEventListener('click', () => datasetModal.close());
+  }
+  if (datasetModal) {
+    datasetModal.addEventListener('close', () => {
+      datasetModal.returnValue = '';
+    });
+    if (!('closedBy' in HTMLDialogElement.prototype)) {
+      datasetModal.addEventListener('click', (ev) => {
+        const r = datasetModal.getBoundingClientRect();
+        if (ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom) {
+          datasetModal.close();
+        }
+      });
+    }
+  }
+  datasetModalTabs.forEach((btn) => {
+    btn.addEventListener('click', () => switchDatasetModalTab(btn.dataset.dsTab));
+  });
+
+  if (datasetFileInput) {
+    datasetFileInput.addEventListener('change', () => {
+      handleDroppedFiles(datasetFileInput.files);
+      datasetFileInput.value = '';
+    });
+  }
+  if (datasetDropZone) {
+    datasetDropZone.addEventListener('dragover', (ev) => {
+      ev.preventDefault();
+      datasetDropZone.classList.add('is-dragover');
+    });
+    datasetDropZone.addEventListener('dragleave', () => {
+      datasetDropZone.classList.remove('is-dragover');
+    });
+    datasetDropZone.addEventListener('drop', (ev) => {
+      ev.preventDefault();
+      datasetDropZone.classList.remove('is-dragover');
+      if (ev.dataTransfer && ev.dataTransfer.files) handleDroppedFiles(ev.dataTransfer.files);
+    });
+  }
+  if (clearUploadQueueBtn) {
+    clearUploadQueueBtn.addEventListener('click', () => {
+      stagedUploads = [];
+      stagedExpectedMap.clear();
+      if (uploadFeedbackBanner) uploadFeedbackBanner.hidden = true;
+      renderUploadQueue();
+    });
+  }
+  if (confirmUploadDatasetBtn) {
+    confirmUploadDatasetBtn.addEventListener('click', () => {
+      const toAdd = stagedUploads.filter((u) => !u.tooLarge);
+      if (toAdd.length === 0) return;
+      addUserCases(toAdd, true);
+      stagedUploads = [];
+      stagedExpectedMap.clear();
+      if (uploadFeedbackBanner) uploadFeedbackBanner.hidden = true;
+      renderUploadQueue();
+      playSfx('win');
+      if (datasetModal && datasetModal.open) datasetModal.close();
+    });
+  }
+
+  genPresetBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const kind = btn.dataset.genPreset;
+      if (kind === 'sample') {
+        customNameInput.value = makeUniqueCaseId('custom_5x6');
+        customMazeTextarea.value = '5 6\nS..#..\n.#.#..\n.#....\n..##..\n....#E';
+      } else {
+        const n = Number(kind) || 10;
+        customNameInput.value = makeUniqueCaseId(`random_${n}x${n}`);
+        customMazeTextarea.value = generateSolvableRandomMaze(n);
+      }
+      if (customExpectedInput) customExpectedInput.value = '';
+      updatePastePreview();
+    });
+  });
+
+  if (autoHeaderBtn && customMazeTextarea) {
+    autoHeaderBtn.addEventListener('click', () => {
+      const lines = customMazeTextarea.value
+        .replace(/^\uFEFF/, '')
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter((l) => l.length > 0);
+      if (lines.length === 0) return;
+      if (/^\d+\s+\d+$/.test(lines[0])) {
+        updatePastePreview();
+        return;
+      }
+      const rows = lines.length;
+      const cols = Math.max(...lines.map((l) => l.length));
+      customMazeTextarea.value = `${rows} ${cols}\n${lines.join('\n')}`;
+      updatePastePreview();
+    });
+  }
+
+  if (customMazeTextarea) {
+    customMazeTextarea.addEventListener('input', updatePastePreview);
+  }
+  if (confirmPasteDatasetBtn) {
+    confirmPasteDatasetBtn.addEventListener('click', () => {
+      const raw = customMazeTextarea.value.replace(/^\uFEFF/, '');
+      if (!raw.trim()) return;
+      const expStr = customExpectedInput ? customExpectedInput.value.trim() : '';
+      const expNum = expStr !== '' && Number.isInteger(Number(expStr)) ? Number(expStr) : null;
+      const name = customNameInput ? customNameInput.value.trim() : '';
+      addUserCases([{ name: name || 'custom_map', raw, expectedSteps: expNum }], true);
+      if (customNameInput) customNameInput.value = '';
+      if (customExpectedInput) customExpectedInput.value = '';
+      if (customMazeTextarea) customMazeTextarea.value = '';
+      updatePastePreview();
+      playSfx('win');
+      if (datasetModal && datasetModal.open) datasetModal.close();
+    });
+  }
+
+  if (clearAllUserDatasetsBtn) {
+    clearAllUserDatasetsBtn.addEventListener('click', () => {
+      const ids = SOLVED_LIST.filter((c) => c.isUserAdded).map((c) => c.id);
+      for (const id of ids) removeUserCase(id);
+    });
+  }
 
   // --------------------------------------------------------------------------
   // 9. LIVING ANIMATED BACKGROUND + 60FPS IDLE GAME LOOP + HEADER CONTROLS
@@ -3328,6 +3990,7 @@
   resizeAmbientCanvas();
   seedAmbientEntities();
   drawAmbientFrame(0, 0);
+  syncAllDatasetViews();
   selectEdgeSample(DATA.EDGE_SAMPLES[0]);
   selectLevel('maze10_0');
   requestAnimationFrame(masterAnimationTick);
