@@ -39,6 +39,17 @@ html[data-theme="dark"] {
 
   --font-sans: "Figtree", "Segoe UI", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", "Cascadia Mono", ui-monospace, Consolas, monospace;
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --spring-snappy: cubic-bezier(0.22, 1, 0.36, 1);
+  --spring-gentle: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@supports (transition-timing-function: linear(0, 1)) {
+  :root {
+    /* Physics-based spring curves with minimal settling overshoot */
+    --spring-snappy: linear(0, 0.012 1.2%, 0.049 2.6%, 0.197 6.1%, 0.728 16.5%, 0.946 23.2%, 1.028 28.4%, 1.052 33.4%, 1.041 40.3%, 1.008 52.8%, 0.996 65.4%, 1.001 82.1%, 1);
+    --spring-gentle: linear(0, 0.008 1.4%, 0.036 3.1%, 0.152 6.9%, 0.562 17.2%, 0.858 26.8%, 0.985 35.4%, 1.022 43.8%, 1.016 54.6%, 1.002 71.2%, 0.999 86.5%, 1);
+  }
 }
 
 html[data-theme="light"] {
@@ -220,6 +231,22 @@ html[data-theme="light"] .game-header {
   display: grid;
   place-items: center;
   color: var(--ink);
+  transition: transform 320ms var(--spring-snappy), box-shadow 240ms ease, border-color 240ms ease;
+}
+.brand-cluster:hover .brand-emblem {
+  transform: translateY(-1px) scale(1.05) rotate(-2deg);
+  border-color: rgba(52, 211, 153, 0.65);
+  box-shadow: 0 6px 24px rgba(16, 185, 129, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .brand-emblem svg path {
+    stroke-dasharray: 42;
+    animation: brand-path-flow 4.2s ease-in-out infinite;
+  }
+  @keyframes brand-path-flow {
+    0%, 100% { stroke-dashoffset: 0; opacity: 1; }
+    50% { stroke-dashoffset: 10; opacity: 0.78; }
+  }
 }
 
 html[data-theme="light"] .brand-emblem {
@@ -255,6 +282,7 @@ html[data-theme="light"] .brand-emblem {
 }
 
 .mode-tabs {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 0.35rem;
@@ -267,7 +295,36 @@ html[data-theme="light"] .brand-emblem {
   max-inline-size: 100%;
 }
 
+.tab-glide-pill {
+  position: absolute;
+  top: 0.28rem;
+  left: 0;
+  height: calc(100% - 0.56rem);
+  width: 0;
+  border-radius: 10px;
+  background: var(--btn-bg);
+  background-color: var(--btn-bg-solid);
+  box-shadow: 0 4px 20px rgba(16, 185, 129, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.32);
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0;
+  will-change: transform, width;
+}
+.tab-glide-pill.is-ready {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .tab-glide-pill.is-animated {
+    transition:
+      transform 380ms var(--spring-snappy),
+      width 340ms var(--ease-out-expo),
+      opacity 180ms ease;
+  }
+}
+
 .mode-tab {
+  position: relative;
+  z-index: 1;
   appearance: none;
   border: 0;
   background: transparent;
@@ -280,12 +337,15 @@ html[data-theme="light"] .brand-emblem {
   border-radius: 10px;
   cursor: pointer;
   white-space: nowrap;
-  transition: background 160ms ease, color 160ms ease;
+  transition: background 160ms ease, color 180ms ease, transform 160ms var(--ease-out-expo);
 }
 
 .mode-tab:hover {
   color: var(--ink);
   background: var(--panel-alt);
+}
+.mode-tab:active {
+  transform: scale(0.97);
 }
 
 .mode-tab[aria-selected="true"] {
@@ -294,6 +354,11 @@ html[data-theme="light"] .brand-emblem {
   color: var(--btn-fg);
   font-weight: 700;
   box-shadow: 0 4px 18px rgba(16, 185, 129, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+.mode-tabs.has-glide-pill .mode-tab[aria-selected="true"] {
+  background: transparent;
+  background-color: transparent;
+  box-shadow: none;
 }
 
 .header-tools {
@@ -353,12 +418,115 @@ html[data-theme="light"] .brand-emblem {
 
 @media (prefers-reduced-motion: no-preference) {
   .game-screen:not([hidden]) {
-    animation: screen-enter 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: screen-enter 280ms var(--ease-out-expo) both;
   }
   @keyframes screen-enter {
-    from { opacity: 0; transform: translateY(8px); }
+    from { opacity: 0; transform: translateY(10px) scale(0.994); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  .bench-kpi-tile,
+  .dfs-card,
+  .theory-card {
+    animation: card-stagger-in 380ms var(--spring-gentle) backwards;
+    animation-delay: calc(var(--stagger, 0) * 52ms);
+  }
+  @keyframes card-stagger-in {
+    from { opacity: 0; transform: translateY(12px) scale(0.985); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  .ds-pane:not([hidden]) {
+    animation: pane-fade-in 210ms var(--ease-out-expo) both;
+  }
+  @keyframes pane-fade-in {
+    from { opacity: 0; transform: translateY(5px); }
     to { opacity: 1; transform: translateY(0); }
   }
+}
+
+/* Pointer-tracked ambient specular spotlight (GPU opacity only, zero layout) */
+.bench-kpi-tile,
+.dfs-card,
+.race-slot,
+.theory-card {
+  position: relative;
+  overflow: hidden;
+  transition: transform 240ms var(--spring-snappy), border-color 220ms ease, box-shadow 240ms ease;
+}
+.bench-kpi-tile::before,
+.dfs-card::before,
+.race-slot::before,
+.theory-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  opacity: 0;
+  background: radial-gradient(
+    360px circle at var(--spot-x, 50%) var(--spot-y, 50%),
+    rgba(52, 211, 153, 0.14),
+    rgba(56, 189, 248, 0.05) 42%,
+    transparent 70%
+  );
+  transition: opacity 240ms ease;
+  z-index: 0;
+}
+html[data-theme="light"] .bench-kpi-tile::before,
+html[data-theme="light"] .dfs-card::before,
+html[data-theme="light"] .race-slot::before,
+html[data-theme="light"] .theory-card::before {
+  background: radial-gradient(
+    340px circle at var(--spot-x, 50%) var(--spot-y, 50%),
+    rgba(5, 150, 105, 0.10),
+    rgba(2, 132, 199, 0.04) 44%,
+    transparent 70%
+  );
+}
+.bench-kpi-tile:hover::before,
+.dfs-card:hover::before,
+.race-slot:hover::before,
+.theory-card:hover::before {
+  opacity: 1;
+}
+.bench-kpi-tile > *,
+.dfs-card > *,
+.race-slot > *,
+.theory-card > * {
+  position: relative;
+  z-index: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .bench-kpi-tile:hover,
+  .dfs-card:hover,
+  .theory-card:hover {
+    transform: translateY(-2px);
+    border-color: var(--border-strong);
+  }
+}
+
+/* Algorithm-reactive ambient border accent on stage frame */
+.stage-frame {
+  transition: border-color 320ms ease, box-shadow 360ms ease;
+}
+.stage-frame[data-active-algo="astar"] {
+  border-color: rgba(52, 211, 153, 0.28);
+  box-shadow: var(--shadow), 0 0 34px rgba(16, 185, 129, 0.08);
+}
+.stage-frame[data-active-algo="bfs"] {
+  border-color: rgba(56, 189, 248, 0.30);
+  box-shadow: var(--shadow), 0 0 34px rgba(14, 165, 233, 0.09);
+}
+.stage-frame[data-active-algo="dfs"] {
+  border-color: rgba(251, 146, 60, 0.30);
+  box-shadow: var(--shadow), 0 0 34px rgba(249, 115, 22, 0.09);
+}
+.stage-frame[data-active-algo="race"] {
+  border-color: rgba(56, 189, 248, 0.32);
+  box-shadow: var(--shadow), 0 0 40px rgba(16, 185, 129, 0.11);
+}
+.stage-frame[data-active-algo="manual"] {
+  border-color: rgba(251, 191, 36, 0.32);
+  box-shadow: var(--shadow), 0 0 34px rgba(245, 158, 11, 0.09);
 }
 
 .panel-title-row {
@@ -1034,7 +1202,25 @@ html[data-theme="light"] .level-card:not(.is-active) .level-card-tag {
 .slot-dfs { border-top-color: var(--dfs); }
 .slot-astar { border-top-color: var(--astar); }
 .race-slot.is-winner {
-  box-shadow: 0 0 28px rgba(52, 211, 153, 0.20), inset 0 1px 0 rgba(52, 211, 153, 0.25);
+  border-color: rgba(52, 211, 153, 0.52);
+  box-shadow: 0 0 32px rgba(52, 211, 153, 0.24), inset 0 1px 0 rgba(52, 211, 153, 0.32);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .race-rank-pill.is-just-finished {
+    animation: medal-spring-pop 480ms var(--spring-snappy) both;
+  }
+  @keyframes medal-spring-pop {
+    0% { opacity: 0.4; transform: scale(0.76); }
+    100% { opacity: 1; transform: scale(1); }
+  }
+  .race-mini-fill.is-racing::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.52), transparent);
+    animation: progress-shimmer 1.15s linear infinite;
+  }
 }
 
 .race-slot-head {
@@ -1098,6 +1284,8 @@ html[data-theme="light"] .level-card:not(.is-active) .level-card-tag {
   overflow: hidden;
 }
 .race-mini-fill {
+  position: relative;
+  overflow: hidden;
   height: 100%;
   border-radius: 999px;
   transition: width 160ms ease-out;
@@ -1909,14 +2097,43 @@ input[type="range"] {
   .bench-chart-stage svg rect {
     transform-box: fill-box;
     transform-origin: bottom center;
-    animation: svg-bar-rise 480ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+    animation: svg-bar-rise 520ms var(--spring-gentle) backwards;
+    animation-delay: calc(var(--bi, 0) * 26ms);
+    transition: filter 160ms ease, opacity 160ms ease;
+  }
+  .bench-chart-stage svg rect:hover {
+    filter: brightness(1.18);
   }
   @keyframes svg-bar-rise {
-    from { transform: scaleY(0); opacity: 0.3; }
+    from { transform: scaleY(0); opacity: 0.25; }
     to { transform: scaleY(1); opacity: 1; }
   }
-  .bench-chart-stage svg path {
-    animation: svg-fade-in 420ms ease-out both;
+  .bench-chart-stage svg path.svg-area-fade {
+    animation: svg-fade-in 540ms ease-out 180ms backwards;
+  }
+  .bench-chart-stage svg path.svg-line-draw {
+    stroke-dasharray: var(--path-len, 1200);
+    stroke-dashoffset: 0;
+    animation: svg-stroke-draw 820ms var(--ease-out-expo) backwards;
+    animation-delay: calc(var(--si, 0) * 110ms);
+  }
+  @keyframes svg-stroke-draw {
+    from { stroke-dashoffset: var(--path-len, 1200); opacity: 0.5; }
+    to { stroke-dashoffset: 0; opacity: 1; }
+  }
+  .bench-chart-stage svg circle.svg-dot-pop {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: svg-dot-scale 340ms var(--spring-snappy) backwards;
+    animation-delay: calc(220ms + var(--di, 0) * 34ms);
+    transition: transform 180ms var(--spring-snappy);
+  }
+  .bench-chart-stage svg circle.svg-dot-pop:hover {
+    transform: scale(1.42);
+  }
+  @keyframes svg-dot-scale {
+    from { transform: scale(0); opacity: 0; }
+    to { transform: scale(1); opacity: 1; }
   }
   @keyframes svg-fade-in {
     from { opacity: 0; }
@@ -2179,17 +2396,10 @@ input[type="range"] {
 .team-pill span { color: var(--ink-soft); }
 
 /* ==========================================================================
-   NATIVE ADD-DATASET MODAL DIALOG
+   NATIVE ADD-DATASET MODAL DIALOG (Modern Top-Layer Entry & Exit Animation)
    ========================================================================== */
 dialog:modal {
   overscroll-behavior: contain;
-}
-dialog::backdrop {
-  overflow: hidden;
-  overscroll-behavior: contain;
-  background: rgba(3, 7, 18, 0.72);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
 }
 
 .dataset-dialog {
@@ -2203,10 +2413,69 @@ dialog::backdrop {
   color: var(--ink);
   box-shadow: 0 28px 80px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(52, 211, 153, 0.16);
   overflow: hidden;
+  opacity: 0;
+  transition-property: opacity, transform, display, overlay;
+  transition-duration: 280ms;
+  transition-timing-function: var(--ease-out-expo);
+  transition-behavior: allow-discrete;
 }
+@media (prefers-reduced-motion: no-preference) {
+  .dataset-dialog {
+    transform: translateY(14px) scale(0.95);
+    transition-timing-function: var(--spring-gentle);
+  }
+}
+
+.dataset-dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: rgba(3, 7, 18, 0);
+  backdrop-filter: blur(0px);
+  -webkit-backdrop-filter: blur(0px);
+  transition-property: background-color, backdrop-filter, display, overlay;
+  transition-duration: 260ms;
+  transition-timing-function: ease-out;
+  transition-behavior: allow-discrete;
+}
+
 .dataset-dialog[open] {
   display: flex;
   flex-direction: column;
+}
+
+:is(.dataset-dialog[open]):where(:not([data-closing])) {
+  opacity: 1;
+
+  @starting-style {
+    opacity: 0;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    transform: translateY(0) scale(1);
+
+    @starting-style {
+      transform: translateY(14px) scale(0.95);
+    }
+  }
+
+  &::backdrop {
+    background: rgba(3, 7, 18, 0.72);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+
+    @starting-style {
+      background: rgba(3, 7, 18, 0);
+      backdrop-filter: blur(0px);
+      -webkit-backdrop-filter: blur(0px);
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dataset-dialog,
+  .dataset-dialog::backdrop {
+    transition-duration: 0.1s;
+  }
 }
 
 .dialog-head {
